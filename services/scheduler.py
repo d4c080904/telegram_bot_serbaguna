@@ -1,9 +1,8 @@
 import logging
-import datetime
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from database.db import get_db
-from database.queries import set_user_premium
+from database.queries import get_users_for_reminder, set_user_premium
 from bot_instance import bot
 
 logger = logging.getLogger(__name__)
