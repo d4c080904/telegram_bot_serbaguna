@@ -8,15 +8,17 @@ from fastapi import FastAPI, Request, HTTPException, UploadFile, File, Form
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
+# --- IMPORT YANG PERLU DIPERIKSA ---
+from database.db import get_db  # <-- PERHATIAN: INI YANG BENER, BUKAN from database.queries
 from database.queries import (
-    catat_payment_event, aktifkan_premium, get_db, cek_status_vip, 
+    catat_payment_event, aktifkan_premium, get_db as get_db_alias, cek_status_vip, 
     tambah_food_log, tambah_air, update_user_weight, 
     get_history_makanan_hari_ini, hapus_food_log_by_id, get_unified_history,
     hapus_water_log_by_id, hapus_weight_log_by_id, hapus_workout_log_by_id,
     tambah_workout_log, get_statistik_user,
     get_user_profile, get_gym_profile, update_profile_web, save_gym_profile,
     ambil_chat_history, simpan_chat_message, hapus_chat_history,
-    get_user_streak, update_streak # <--- TAMBAHAN
+    get_user_streak, update_streak
 )
 from services.ai import analisis_foto_makanan, analisis_teks_makanan, estimasi_kalori_olahraga, analisis_alat_gym, rekomendasi_makanan
 from services.pt_chat import proses_chat_pt_core
@@ -69,12 +71,43 @@ async def webhook_qris(request: Request):
         amount = data.get("amount")
         status = data.get("status")
         
-        if status == "SUCCESS" and int(amount) >= 10000:
-            if await catat_payment_event(trx_id, user_id, amount, status):
+        # Validasi format input — kalau amount atau trx_id aneh, langsung tolak
+        try:
+            amount = int(amount)
+            transaction_id = str(trx_id).strip() if trx_id else ""
+        except (ValueError, TypeError):
+            raise HTTPException(status_code=400, detail="Invalid transaction data")
+
+        if status == "SUCCESS" and amount >= 10000:
+            async with await get_db() as conn:
+                # 1. Cek duplikat transaksi di database
+                existing_tx = await conn.fetchrow(
+                    "SELECT 1 FROM payment_events WHERE transaction_id = $1", 
+                    trx_id
+                )
+                if existing_tx:
+                    return {"status": "ignored", "message": "Transaksi sudah diproses"}
+                
+                # 2. Cek kalau transaction_id sudah ada di database (cah biar gak double)
+                payment_row = await conn.fetchrow(
+                    "SELECT status FROM payment_events WHERE transaction_id = $1", 
+                    trx_id
+                )
+                if not payment_row or payment_row['status'] != "SUCCESS":
+                    return {"status": "ignored", "message": "Transaksi tidak valid"}
+                
+                # 3. Catat event payment
+                catat_success = await catat_payment_event(trx_id, user_id, amount, status)
+                if not catat_success:
+                    return {"status": "ignored", "message": "Gagal mencatat transaksi"}
+                
+                # 4. Aktifkan premium 30 hari
                 await aktifkan_premium(user_id, days=30)
                 return {"status": "success", "message": "VIP Activated"}
-                
+
         return {"status": "ignored", "message": "Status bukan success atau nominal kurang"}
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Webhook error: {e}")
         raise HTTPException(status_code=500)
