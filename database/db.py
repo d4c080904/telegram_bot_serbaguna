@@ -39,6 +39,21 @@ async def setup_db():
         await conn.execute('''INSERT INTO users (user_id, nama, umur, tinggi, gender) SELECT user_id, nama, umur, tinggi, jenis_kelamin FROM user_profiles ON CONFLICT (user_id) DO NOTHING''')
         await conn.execute('''CREATE OR REPLACE VIEW daily_logs AS SELECT d.user_id, d.tanggal, COALESCE((SELECT SUM(ml) FROM water_logs WHERE user_id = d.user_id AND tanggal = d.tanggal), 0) AS total_air, COALESCE((SELECT SUM(kalori) FROM food_logs WHERE user_id = d.user_id AND tanggal = d.tanggal), 0) AS total_kalori_masuk, COALESCE((SELECT SUM(kalori_terbakar) FROM workout_logs WHERE user_id = d.user_id AND tanggal = d.tanggal), 0) AS total_kalori_keluar FROM (SELECT user_id, tanggal FROM food_logs UNION SELECT user_id, tanggal FROM water_logs UNION SELECT user_id, tanggal FROM workout_logs) d''')
         await conn.execute('''CREATE TABLE IF NOT EXISTS payment_events (id SERIAL PRIMARY KEY, transaction_id VARCHAR(255) UNIQUE, user_id VARCHAR(255), amount INTEGER, status VARCHAR(50), created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)''')
+        # Tabel packages untuk tracking produk pembayaran
+        await conn.execute('''CREATE TABLE IF NOT EXISTS payment_packages (
+            id SERIAL PRIMARY KEY,
+            package_id VARCHAR(50) UNIQUE NOT NULL,
+            name VARCHAR(100) NOT NULL,
+            description TEXT,
+            price INTEGER NOT NULL, -- dalam rupiah
+            days_valid INTEGER NOT NULL DEFAULT 30,
+            is_active BOOLEAN DEFAULT TRUE,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )''')
+        # Insert default packages
+        await conn.execute('''INSERT INTO payment_packages (package_id, name, description, price, days_valid)
+            VALUES ('vip30', 'GymMate VIP 30 Hari', 'Akses premium 30 hari', 50000, 30)
+            ON CONFLICT (package_id) DO NOTHING''')
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_user_id ON histori_chat(user_id)")
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_chat_user ON chat_messages(user_id, id)")
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_food_user ON food_logs(user_id, tanggal)")

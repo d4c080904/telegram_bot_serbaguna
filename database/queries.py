@@ -376,6 +376,30 @@ async def cek_status_vip(user_id):
             return False
     except Exception as e: logger.error(f"cek_status_vip error: {e}"); return False
 
+
+async def get_payment_package(package_id: str):
+    """Ambil detail paket pembayaran dari DB"""
+    try:
+        async with await get_db() as conn:
+            row = await conn.fetchrow(
+                "SELECT package_id, name, description, price, days_valid FROM payment_packages WHERE package_id = $1 AND is_active = TRUE",
+                package_id
+            )
+            return dict(row) if row else None
+    except Exception as e: logger.error(f"get_payment_package error: {e}"); return None
+
+
+async def list_payment_packages():
+    """List semua paket pembayaran aktif"""
+    try:
+        async with await get_db() as conn:
+            rows = await conn.fetch(
+                "SELECT package_id, name, description, price, days_valid FROM payment_packages WHERE is_active = TRUE ORDER BY price"
+            )
+            return [dict(r) for r in rows]
+    except Exception as e: logger.error(f"list_payment_packages error: {e}"); return []
+
+
 async def get_unified_history(user_id):
     try:
         async with await get_db() as conn:

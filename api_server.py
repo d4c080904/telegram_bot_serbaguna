@@ -3,29 +3,51 @@ import hashlib
 import hmac
 import json
 import os
+import time
+from collections import defaultdict
+from threading import Lock
 from urllib.parse import parse_qsl
 from fastapi import FastAPI, Request, HTTPException, UploadFile, File, Form
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
+# Simple in-memory rate limiter for webhook
+_webhook_rate_store = defaultdict(list)
+_webhook_rate_lock = Lock()
+WEBHOOK_RATE_LIMIT = 10  # max 10 requests
+WEBHOOK_RATE_WINDOW = 60  # per 60 seconds
+
+
+def check_webhook_rate_limit(ip: str) -> bool:
+    now = time.time()
+    with _webhook_rate_lock:
+        timestamps = _webhook_rate_store[ip]
+        timestamps[:] = [t for t in timestamps if now - t < WEBHOOK_RATE_WINDOW]
+        if len(timestamps) >= WEBHOOK_RATE_LIMIT:
+            return False
+        timestamps.append(now)
+        return True
+
 # --- IMPORT YANG PERLU DIPERIKSA ---
 from database.db import get_db  # <-- PERHATIAN: INI YANG BENER, BUKAN from database.queries
 from database.queries import (
-    catat_payment_event, aktifkan_premium, get_db as get_db_alias, cek_status_vip, 
-    tambah_food_log, tambah_air, update_user_weight, 
+    catat_payment_event, aktifkan_premium, get_db as get_db_alias, cek_status_vip,
+    tambah_food_log, tambah_air, update_user_weight,
     get_history_makanan_hari_ini, hapus_food_log_by_id, get_unified_history,
     hapus_water_log_by_id, hapus_weight_log_by_id, hapus_workout_log_by_id,
     tambah_workout_log, get_statistik_user,
     get_user_profile, get_gym_profile, update_profile_web, save_gym_profile,
     ambil_chat_history, simpan_chat_message, hapus_chat_history,
-    get_user_streak, update_streak
+    get_user_streak, update_streak,
+    get_payment_package, list_payment_packages
 )
 from services.ai import analisis_foto_makanan, analisis_teks_makanan, estimasi_kalori_olahraga, analisis_alat_gym, rekomendasi_makanan
 from services.pt_chat import proses_chat_pt_core
 from services.barcode_scanner import decode_barcode, get_product_from_openfoodfacts
 from services.pdf_generator import buat_laporan_pdf 
-from config import WEBHOOK_SECRET
+from config import WEBHOOK_SECRET, MIDTRANS_SERVER_KEY
 from bot_instance import bot
+from services.payment import verify_midtrans_signature, is_signature_recent, verify_midtrans_webhook_signature
 
 logger = logging.getLogger(__name__)
 app = FastAPI()
@@ -60,52 +82,89 @@ async def get_vip_user(request: Request):
 @app.post("/webhook/qris")
 async def webhook_qris(request: Request):
     try:
-        secret_header = request.headers.get("x-webhook-secret")
-        if secret_header != WEBHOOK_SECRET:
-            logger.warning(f"⚠️ Ada yang coba nembak webhook ilegal dari IP: {request.client.host}")
-            raise HTTPException(status_code=401, detail="Unauthorized: Invalid Secret")
+        # --- SHA512 Signature Verification (Midtrans) ---
+        # Midtrans header: X-Midtrans-Signature = timestamp|signature
+        # signature = HMAC-SHA512(server_key, timestamp|order_id|status|gross_amount)
+        sig_header = request.headers.get("x-midtrans-signature")
+        if not sig_header:
+            logger.warning("⚠️ Webhook Midtrans: header x-midtrans-signature tidak ditemukan")
+            raise HTTPException(status_code=401, detail="Unauthorized: Missing Signature")
 
-        data = await request.json()
+        # Read raw body FIRST (before JSON parsing) for signature verification
+        raw_body = await request.body()
+        try:
+            data = json.loads(raw_body)
+        except json.JSONDecodeError:
+            raise HTTPException(status_code=400, detail="Invalid JSON body")
+
+        # Parse the signature header: timestamp|signature
+        parts = sig_header.split("|")
+        if len(parts) != 2:
+            raise HTTPException(status_code=400, detail="Malformed signature header")
+        timestamp, signature = parts
+
+        # Replay protection: timestamp harus recent (default 10 menit)
+        if not is_signature_recent(timestamp):
+            logger.warning(f"⚠️ Webhook: Signature kadaluarsa dari {request.client.host}")
+            raise HTTPException(status_code=401, detail="Signature kadaluarsa")
+
+        # Verify signature: HMAC-SHA512(server_key, timestamp|order_id|status|gross_amount)
+        order_id = data.get("transaction_id", "")
+        status = data.get("status", "")
+        gross_amount = str(data.get("gross_amount", "0"))
+
+        # The raw string Midtrans uses for signing
+        raw_to_sign = f"{timestamp}|{order_id}|{status}|{gross_amount}"
+        calculated = hmac.new(
+            MIDTRANS_SERVER_KEY.encode(), raw_to_sign.encode(), hashlib.sha512
+        ).hexdigest()
+
+        if not hmac.compare_digest(calculated, signature):
+            logger.warning(f"⚠️ Webhook: Signature tidak valid dari {request.client.host}")
+            raise HTTPException(status_code=401, detail="Unauthorized: Invalid Signature")
+
+        # --- Rate Limiting ---
+        client_ip = request.client.host if request.client else "unknown"
+        if not check_webhook_rate_limit(client_ip):
+            logger.warning(f"⚠️ Webhook: Rate limit kena dari IP {client_ip}")
+            raise HTTPException(status_code=429, detail="Rate limit exceeded")
+
+        # --- Idempotency Check ---
         trx_id = data.get("transaction_id")
         user_id = data.get("user_id")
-        amount = data.get("amount")
-        status = data.get("status")
-        
-        # Validasi format input — kalau amount atau trx_id aneh, langsung tolak
+        amount = data.get("gross_amount")
+
+        if not trx_id or not user_id:
+            raise HTTPException(status_code=400, detail="Missing transaction_id or user_id")
+
         try:
             amount = int(amount)
-            transaction_id = str(trx_id).strip() if trx_id else ""
         except (ValueError, TypeError):
-            raise HTTPException(status_code=400, detail="Invalid transaction data")
+            raise HTTPException(status_code=400, detail="Invalid amount")
 
-        if status == "SUCCESS" and amount >= 10000:
-            async with await get_db() as conn:
-                # 1. Cek duplikat transaksi di database
-                existing_tx = await conn.fetchrow(
-                    "SELECT 1 FROM payment_events WHERE transaction_id = $1", 
-                    trx_id
-                )
-                if existing_tx:
-                    return {"status": "ignored", "message": "Transaksi sudah diproses"}
-                
-                # 2. Cek kalau transaction_id sudah ada di database (cah biar gak double)
-                payment_row = await conn.fetchrow(
-                    "SELECT status FROM payment_events WHERE transaction_id = $1", 
-                    trx_id
-                )
-                if not payment_row or payment_row['status'] != "SUCCESS":
-                    return {"status": "ignored", "message": "Transaksi tidak valid"}
-                
-                # 3. Catat event payment
-                catat_success = await catat_payment_event(trx_id, user_id, amount, status)
-                if not catat_success:
-                    return {"status": "ignored", "message": "Gagal mencatat transaksi"}
-                
-                # 4. Aktifkan premium 30 hari
+        async with await get_db() as conn:
+            # Cek duplikat transaksi di database
+            existing_tx = await conn.fetchrow(
+                "SELECT 1 FROM payment_events WHERE transaction_id = $1",
+                str(trx_id)
+            )
+            if existing_tx:
+                logger.info(f"🔁 Webhook: Transaksi {trx_id} sudah diproses, mengabaikan")
+                return {"status": "ignored", "message": "Transaksi sudah diproses"}
+
+            # Catat event payment
+            catat_success = await catat_payment_event(trx_id, user_id, amount, status)
+            if not catat_success:
+                return {"status": "ignored", "message": "Gagal mencatat transaksi"}
+
+            # Aktifkan premium 30 hari (hanya jika status settlement/capture/success)
+            # Midtrans status: settlement = success, capture = success, pending = menunggu
+            if status in ("settlement", "capture", "success"):
                 await aktifkan_premium(user_id, days=30)
                 return {"status": "success", "message": "VIP Activated"}
+            else:
+                return {"status": "ignored", "message": f"Status bukan success: {status}"}
 
-        return {"status": "ignored", "message": "Status bukan success atau nominal kurang"}
     except HTTPException:
         raise
     except Exception as e:
@@ -290,6 +349,82 @@ async def delete_log(request: Request, log_type: str, log_id: int):
     else: raise HTTPException(status_code=400, detail="Tipe log tidak valid")
     if not berhasil: raise HTTPException(status_code=404, detail="Log tidak ditemukan")
     return {"status": "success"}
+
+
+@app.get("/api/payment/packages")
+async def api_payment_packages(request: Request):
+    """List available payment packages for VIP"""
+    user_id = await get_vip_user(request)
+    packages = await list_payment_packages()
+    return {"packages": packages}
+
+
+@app.post("/api/payment/create")
+async def api_create_payment(request: Request):
+    """Create Midtrans QRIS transaction for a package"""
+    user_id = await get_vip_user(request)
+    data = await request.json()
+    package_id = data.get("package_id", "vip30")
+
+    pkg = await get_payment_package(package_id)
+    if not pkg:
+        raise HTTPException(status_code=404, detail="Paket tidak ditemukan")
+
+    import uuid
+    order_id = str(uuid.uuid4())[:8].upper()
+
+    from services.payment import create_qris_transaction
+    result = await create_qris_transaction(order_id=order_id, user_id=user_id, amount=pkg['price'])
+    if not result:
+        raise HTTPException(status_code=500, detail="Gagal generate transaksi Midtrans")
+
+    # Catat payment event PENDING
+    await catat_payment_event(order_id, user_id, pkg['price'], "PENDING")
+
+    return {
+        "order_id": order_id,
+        "qr_url": result.get("qr_url"),
+        "qr_string": result.get("qr_string"),
+        "package": pkg,
+    }
+
+
+@app.post("/api/payment/check")
+async def api_check_payment(request: Request):
+    """Check payment status and activate VIP if success"""
+    user_id = await get_vip_user(request)
+    data = await request.json()
+    order_id = data.get("order_id")
+
+    if not order_id:
+        raise HTTPException(status_code=400, detail="Missing order_id")
+
+    from database.db import get_db
+    async with (await get_db()) as conn:
+        row = await conn.fetchrow(
+            "SELECT status FROM payment_events WHERE transaction_id = $1",
+            order_id,
+        )
+
+    status = row['status'] if row else None
+
+    if status == "SUCCESS":
+        # Get package to know days_valid
+        pkg = await get_payment_package("vip30")  # default
+        days = pkg['days_valid'] if pkg else 30
+        await catat_payment_event(order_id, user_id, 50000, "SUCCESS")
+        await aktifkan_premium(user_id, days=days)
+        return {"status": "success", "message": "VIP Activated"}
+    elif status in ("settlement", "capture"):
+        # Handle Midtrans statuses
+        pkg = await get_payment_package("vip30")
+        days = pkg['days_valid'] if pkg else 30
+        await catat_payment_event(order_id, user_id, 50000, "SUCCESS")
+        await aktifkan_premium(user_id, days=days)
+        return {"status": "success", "message": "VIP Activated"}
+
+    return {"status": status or "PENDING", "message": "Menunggu pembayaran"}
+
 
 @app.get("/", response_class=HTMLResponse)
 async def serve_mini_app():

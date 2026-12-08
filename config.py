@@ -12,6 +12,16 @@ DATABASE_URL = os.getenv("DATABASE_URL")
 ADMIN_ID = int(os.getenv("ADMIN_ID", 0))
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "rahasia_gymmate_super_aman_123")
 
+# Midtrans credentials (sandbox) – set in .env
+MIDTRANS_SERVER_KEY = os.getenv("MIDTRANS_SERVER_KEY", "")
+MIDTRANS_IS_PRODUCTION = os.getenv("MIDTRANS_IS_PRODUCTION", "false").lower() == "true"
+MIDTRANS_VIP_PRICE = int(os.getenv("MIDTRANS_VIP_PRICE", "50000"))
+PAYMENT_CALLBACK_URL = os.getenv(
+    "PAYMENT_CALLBACK_URL", "https://202.155.143.185:23054/webhook/qris"
+)
+# Xendit optional – not used currently
+XENDIT_API_KEY = os.getenv("XENDIT_API_KEY", "")
+
 # Validasi
 if not TELEGRAM_TOKEN:
     raise ValueError("❌ TELEGRAM_TOKEN belum diisi di file .env!")
