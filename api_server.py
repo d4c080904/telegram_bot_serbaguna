@@ -68,28 +68,26 @@ def verify_telegram_data(init_data: str) -> dict:
         return None
 
 async def get_vip_user(request: Request):
-    init_data = request.headers.get("X-Telegram-Init-Data")
+    # --- BYPASS TOTAL BUAT DEBUGGING (SEMENTARA) ---
+    logger.warning("⚠️ BYPASS TOTAL AKTIF. Paksa masuk sebagai Admin (7193308926).")
+    return "7193308926"
     
-    # --- BYPASS SEMENTARA BUAT DEBUGGING ---
-    if not init_data or len(init_data) < 10:
-        logger.warning("⚠️ InitData Kosong! Paksa masuk sebagai Admin (7193308926).")
-        return "7193308926" 
-
-    user_data = verify_telegram_data(init_data)
-    if not user_data: 
-        logger.warning("⚠️ Verifikasi InitData Gagal! Paksa masuk sebagai Admin (7193308926).")
-        return "7193308926" 
-        
-    user_id = str(user_data.get("id"))
-    is_vip = await cek_status_vip(user_id)
-    if not is_vip: raise HTTPException(status_code=403, detail="Akses ditolak: Anda bukan VIP")
-    return user_id
+    # (Kode asli di bawah ini di-comment biar gak jalan)
+    # init_data = request.headers.get("X-Telegram-Init-Data")
+    # if not init_data or len(init_data) < 10:
+    #     return "7193308926" 
+    # user_data = verify_telegram_data(init_data)
+    # if not user_data: 
+    #     return "7193308926" 
+    # user_id = str(user_data.get("id"))
+    # is_vip = await cek_status_vip(user_id)
+    # if not is_vip: raise HTTPException(status_code=403, detail="Akses ditolak: Anda bukan VIP")
+    # return user_id
 
 @app.post("/webhook/qris")
 async def webhook_qris(request: Request):
     try:
         # --- SHA512 Signature Verification (Midtrans) ---
-        # Midtrans header: X-Midtrans-Signature = timestamp|signature
         sig_header = request.headers.get("x-midtrans-signature")
         if not sig_header:
             logger.warning("⚠️ Webhook Midtrans: header x-midtrans-signature tidak ditemukan")
