@@ -28,6 +28,7 @@ def check_webhook_rate_limit(ip: str) -> bool:
         timestamps.append(now)
         return True
 
+
 # --- IMPORT YANG PERLU DIPERIKSA ---
 from database.db import get_db  # <-- PERHATIAN: INI YANG BENER, BUKAN from database.queries
 from database.queries import (
@@ -54,6 +55,7 @@ app = FastAPI()
 
 app.mount("/static", StaticFiles(directory="webapp"), name="static")
 
+
 def verify_telegram_data(init_data: str) -> dict:
     try:
         parsed_data = dict(parse_qsl(init_data))
@@ -69,6 +71,7 @@ def verify_telegram_data(init_data: str) -> dict:
         logger.error(f"Verify error: {e}")
         return None
 
+
 async def get_vip_user(request: Request):
     init_data = request.headers.get("X-Telegram-Init-Data")
     if not init_data: raise HTTPException(status_code=401, detail="Bukan dari Telegram")
@@ -78,6 +81,7 @@ async def get_vip_user(request: Request):
     is_vip = await cek_status_vip(user_id)
     if not is_vip: raise HTTPException(status_code=403, detail="Akses ditolak: Anda bukan VIP")
     return user_id
+
 
 @app.post("/webhook/qris")
 async def webhook_qris(request: Request):
@@ -171,6 +175,7 @@ async def webhook_qris(request: Request):
         logger.error(f"Webhook error: {e}")
         raise HTTPException(status_code=500)
 
+
 @app.get("/api/chart_data")
 async def get_chart_data(request: Request):
     user_id = await get_vip_user(request)
@@ -178,14 +183,15 @@ async def get_chart_data(request: Request):
         async with await get_db() as conn:
             daily = await conn.fetch("SELECT tanggal, total_kalori_masuk, total_kalori_keluar, total_air FROM daily_logs WHERE user_id = $1 ORDER BY tanggal DESC LIMIT 7", user_id)
             weight = await conn.fetch("SELECT tanggal, berat FROM weight_logs WHERE user_id = $1 ORDER BY tanggal DESC LIMIT 7", user_id)
-            streak = await get_user_streak(user_id) # <--- AMBIL DATA STREAK
+            streak = await get_user_streak(user_id)
             
             return {
-                "daily": [dict(row) for row in reversed(daily)], 
+                "daily": [dict(row) for row in reversed(daily)],
                 "weight": [dict(row) for row in reversed(weight)],
-                "streak": streak # <--- KIRIM KE FRONTEND
+                "streak": streak
             }
     except Exception as e: return {"error": str(e)}
+
 
 @app.post("/api/log_food")
 async def log_food(request: Request, food_text: str = Form(None), food_image: UploadFile = File(None)):
@@ -197,15 +203,16 @@ async def log_food(request: Request, food_text: str = Form(None), food_image: Up
             hasil = await analisis_foto_makanan(image_bytes, food_text or "")
         elif food_text:
             hasil = await analisis_teks_makanan(food_text)
-        
+
         if not hasil: raise HTTPException(status_code=400, detail="AI gagal menganalisis.")
         berhasil = await tambah_food_log(user_id, 0, 0, None, hasil.get('nama_makanan', 'Makanan'), hasil.get('estimasi_porsi', '1 porsi'), hasil.get('kalori', 0), hasil.get('protein', 0), hasil.get('karbo', 0), hasil.get('lemak', 0), hasil.get('gula', 0))
-        
+
         if not berhasil: raise HTTPException(status_code=500, detail="Gagal simpan ke database")
-        
-        await update_streak(user_id) # <--- UPDATE STREAK KETIKA LOG MAKANAN DARI WEB
+
+        await update_streak(user_id)
         return {"status": "success", "data": hasil}
     except Exception as e: raise HTTPException(status_code=500, detail=str(e))
+
 
 @app.post("/api/log_barcode")
 async def api_log_barcode(request: Request, barcode_image: UploadFile = File(...)):
@@ -218,9 +225,10 @@ async def api_log_barcode(request: Request, barcode_image: UploadFile = File(...
         if not produk: raise HTTPException(status_code=404, detail="Produk tidak ditemukan di database.")
         berhasil = await tambah_food_log(user_id, 0, 0, barcode_num, f"{produk['nama']} ({produk['kategori']})", "1 porsi (100g)", produk['kalori'], produk['protein'], produk['karbo'], produk['lemak'], produk['gula'])
         if not berhasil: raise HTTPException(status_code=500, detail="Gagal menyimpan data.")
-        await update_streak(user_id) # <--- UPDATE STREAK KETIKA SCAN BARCODE
+        await update_streak(user_id)
         return {"status": "success", "data": produk}
     except Exception as e: raise HTTPException(status_code=500, detail=str(e))
+
 
 @app.get("/api/meal_planner")
 async def api_meal_planner(request: Request):
@@ -237,16 +245,18 @@ async def api_meal_planner(request: Request):
         return {"status": "success", "data": resep}
     except Exception as e: raise HTTPException(status_code=500, detail=str(e))
 
+
 @app.post("/api/export_pdf")
 async def api_export_pdf(request: Request):
     user_id = await get_vip_user(request)
     try:
-        file_path = await buat_laporan_pdf(user_id) 
+        file_path = await buat_laporan_pdf(user_id)
         with open(file_path, "rb") as f:
             await bot.send_document(chat_id=user_id, document=f, caption="📄 Berikut laporan GymMate lu bro!")
         os.remove(file_path)
         return {"status": "success"}
     except Exception as e: raise HTTPException(status_code=500, detail="Gagal membuat/mengirim PDF")
+
 
 @app.post("/api/log_water")
 async def log_water(request: Request):
@@ -254,6 +264,7 @@ async def log_water(request: Request):
     data = await request.json()
     if await tambah_air(user_id, int(data.get("ml", 0))): return {"status": "success"}
     raise HTTPException(status_code=500)
+
 
 @app.post("/api/log_weight")
 async def log_weight(request: Request):
@@ -264,6 +275,7 @@ async def log_weight(request: Request):
     if not (20 <= berat <= 300): raise HTTPException(status_code=400, detail="Berat gak masuk akal (harus 20-300 kg)")
     if await update_user_weight(user_id, berat): return {"status": "success"}
     raise HTTPException(status_code=500)
+
 
 @app.post("/api/log_workout")
 async def log_workout(request: Request):
@@ -277,10 +289,12 @@ async def log_workout(request: Request):
         return {"status": "success", "data": hasil}
     raise HTTPException(status_code=500)
 
+
 @app.get("/api/get_stats")
 async def get_stats(request: Request):
     user_id = await get_vip_user(request)
     return {"stats": await get_statistik_user(user_id)}
+
 
 @app.get("/api/profile")
 async def api_get_profile(request: Request):
@@ -288,6 +302,7 @@ async def api_get_profile(request: Request):
     profil = await get_gym_profile(user_id)
     bmi = profil['berat'] / ((profil['tinggi']/100) ** 2) if profil['berat'] and profil['tinggi'] else 0
     return {"nama": profil['nama'], "umur": profil['umur'], "berat": profil['berat'], "tinggi": profil['tinggi'], "target": profil['target'] or 'recomp', "bmi": round(bmi, 1)}
+
 
 @app.post("/api/profile")
 async def api_update_profile(request: Request):
@@ -302,6 +317,7 @@ async def api_update_profile(request: Request):
     if await update_profile_web(user_id, berat, tinggi, data['target']): return {"status": "success"}
     raise HTTPException(status_code=500)
 
+
 @app.post("/api/gym_profile")
 async def api_gym_profile(request: Request):
     user_id = await get_vip_user(request)
@@ -309,16 +325,19 @@ async def api_gym_profile(request: Request):
     if await save_gym_profile(user_id, data): return {"status": "success"}
     raise HTTPException(status_code=500)
 
+
 @app.post("/api/scan_equipment")
 async def api_scan_equipment(request: Request, equipment_image: UploadFile = File(...)):
     user_id = await get_vip_user(request)
     image_bytes = await equipment_image.read()
     return {"status": "success", "data": await analisis_alat_gym(image_bytes)}
 
+
 @app.get("/api/chat/history")
 async def api_chat_history(request: Request):
     user_id = await get_vip_user(request)
     return {"history": await ambil_chat_history(user_id)}
+
 
 @app.post("/api/chat/send")
 async def api_chat_send(request: Request):
@@ -328,16 +347,19 @@ async def api_chat_send(request: Request):
     if result["status"] == "success": return {"response": result["data"]}
     raise HTTPException(status_code=500)
 
+
 @app.delete("/api/chat/clear")
 async def api_chat_clear(request: Request):
     user_id = await get_vip_user(request)
     await hapus_chat_history(user_id)
     return {"status": "success"}
 
+
 @app.get("/api/unified_history")
 async def api_unified_history(request: Request):
     user_id = await get_vip_user(request)
     return {"history": await get_unified_history(user_id)}
+
 
 @app.delete("/api/delete_log/{log_type}/{log_id}")
 async def delete_log(request: Request, log_type: str, log_id: int):
