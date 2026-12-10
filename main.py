@@ -22,7 +22,7 @@ from handlers import admin as admin_router
 from handlers import commands as commands_router
 from handlers import router as main_router 
 from services.ai import init_models
-from services.scheduler import start_scheduler # <--- TAMBAHAN
+from services.scheduler import start_scheduler
 from middlewares.premium_gate import PremiumGateMiddleware
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s', datefmt='%Y-%m-%d %H:%M:%S', handlers=[logging.FileHandler('bot.log', encoding='utf-8'), logging.StreamHandler()])
@@ -52,7 +52,7 @@ async def main():
     await setup_db()
     await init_models()
     await set_bot_commands(bot)
-    start_scheduler() # <--- NYALAIN SCHEDULER DISINI
+    start_scheduler()
     
     dp.message.middleware(PremiumGateMiddleware())
     dp.callback_query.middleware(PremiumGateMiddleware())
@@ -74,7 +74,8 @@ async def main():
     
     logger.info("✅ Semua Router berhasil didaftarkan.")
     
-    config = uvicorn.Config(fastapi_app, host="0.0.0.0", port=8000, log_level="warning")
+    # LOG LEVEL UDAH GW UBAH JADI INFO BIAR API KELIATAN
+    config = uvicorn.Config(fastapi_app, host="0.0.0.0", port=8000, log_level="info")
     server = uvicorn.Server(config)
     asyncio.create_task(server.serve()) 
     

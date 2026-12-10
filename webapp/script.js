@@ -78,27 +78,32 @@ function switchSubTab(parent, sub, btn) {
 async function refreshData() {
     try {
         const res = await fetch('/api/chart_data', { headers });
-        if (!res.ok) throw new Error("Gagal load data");
+        if (!res.ok) {
+            const errText = await res.text();
+            alert("GAGAL API CHART! Status: " + res.status + "\nPesan: " + errText);
+            return;
+        }
         const data = await res.json();
         
         if(data.daily && data.daily.length > 0) {
             const today = data.daily[data.daily.length - 1];
-            document.getElementById('dashWaterVal').innerText = today.total_air;
-            document.getElementById('dashMasuk').innerText = today.total_kalori_masuk;
-            document.getElementById('dashBakar').innerText = today.total_kalori_keluar;
+            document.getElementById('dashWaterVal').innerText = today.total_air || 0;
+            document.getElementById('dashMasuk').innerText = today.total_kalori_masuk || 0;
+            document.getElementById('dashBakar').innerText = today.total_kalori_keluar || 0;
             
             let target = 2500;
             document.getElementById('dashBatas').innerText = target;
             document.getElementById('dashSisa').innerText = target - (today.total_kalori_masuk - today.total_kalori_keluar);
         }
         
-        // UPDATE WIDGET API (STREAK)
         if (data.streak !== undefined) {
             document.getElementById('dashStreak').innerText = data.streak;
         }
         
         renderCharts(data);
-    } catch (err) { console.error(err); }
+    } catch (err) { 
+        alert("Error Chart: " + err.message);
+    }
 }
 
 function renderCharts(data) {
@@ -116,22 +121,31 @@ function renderCharts(data) {
 async function loadStats() {
     const res = await fetch('/api/get_stats', { headers });
     const data = await res.json();
-    document.getElementById('statMakan').innerText = data.stats.makanan;
-    document.getElementById('statAir').innerText = data.stats.air;
-    document.getElementById('statGym').innerText = data.stats.gym;
+    document.getElementById('statMakan').innerText = data.stats.makanan || 0;
+    document.getElementById('statAir').innerText = data.stats.air || 0;
+    document.getElementById('statGym').innerText = data.stats.gym || 0;
 }
 
 async function loadProfile() {
     try {
         const res = await fetch('/api/profile', { headers });
+        
+        if (!res.ok) {
+            const errText = await res.text();
+            alert("GAGAL API PROFILE! Status: " + res.status + "\nPesan: " + errText);
+            return;
+        }
+        
         const data = await res.json();
-        document.getElementById('headerName').innerText = data.nama;
-        document.getElementById('headerBmi').innerText = `BMI: ${data.bmi}`;
-        document.getElementById('headerStats').innerText = `${data.tinggi} cm | ${data.berat} kg`;
-        document.getElementById('profBerat').value = data.berat;
-        document.getElementById('profTinggi').value = data.tinggi;
-        document.getElementById('profTarget').value = data.target;
-    } catch(e) {}
+        document.getElementById('headerName').innerText = data.nama || "Admin";
+        document.getElementById('headerBmi').innerText = `BMI: ${data.bmi || 0}`;
+        document.getElementById('headerStats').innerText = `${data.tinggi || 0} cm | ${data.berat || 0} kg`;
+        document.getElementById('profBerat').value = data.berat || 0;
+        document.getElementById('profTinggi').value = data.tinggi || 0;
+        document.getElementById('profTarget').value = data.target || 'recomp';
+    } catch(e) { 
+        alert("ERROR KONEKSI KE SERVER: " + e.message); 
+    }
 }
 
 document.getElementById('foodForm').onsubmit = async (e) => {
