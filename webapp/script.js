@@ -106,15 +106,173 @@ async function refreshData() {
     }
 }
 
+// ===== FORMAT TANGGAL BIAR RAPI =====
+function formatTanggal(dateStr) {
+    const d = new Date(dateStr);
+    const months = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Ags", "Sep", "Okt", "Nov", "Des"];
+    return `${d.getDate()} ${months[d.getMonth()]}`;
+}
+
 function renderCharts(data) {
-    if (cChart) cChart.destroy(); if (wChart) wChart.destroy();
-    cChart = new Chart(document.getElementById('calorieChart'), {
-        type: 'bar', data: { labels: data.daily.map(i => i.tanggal), datasets: [{ label: 'Masuk', data: data.daily.map(i => i.total_kalori_masuk), backgroundColor: '#3b82f6' }, { label: 'Bakar', data: data.daily.map(i => i.total_kalori_keluar), backgroundColor: '#ef4444' }] },
-        options: { responsive: true, maintainAspectRatio: false }
+    if (cChart) cChart.destroy(); 
+    if (wChart) wChart.destroy();
+
+    Chart.defaults.color = '#94a3b8'; 
+    Chart.defaults.font.family = "'Inter', sans-serif";
+    Chart.defaults.font.size = 11;
+
+    // ==========================================
+    // 1. GRAFIK KALORI (Bar Chart)
+    // ==========================================
+    const ctxCal = document.getElementById('calorieChart').getContext('2d');
+    
+    // Bikin Gradient Warna Biru (Masuk)
+    let gradientBlue = ctxCal.createLinearGradient(0, 0, 0, 200);
+    gradientBlue.addColorStop(0, 'rgba(59, 130, 246, 1)');
+    gradientBlue.addColorStop(1, 'rgba(59, 130, 246, 0.2)');
+
+    // Bikin Gradient Warna Merah (Bakar)
+    let gradientRed = ctxCal.createLinearGradient(0, 0, 0, 200);
+    gradientRed.addColorStop(0, 'rgba(239, 68, 68, 1)');
+    gradientRed.addColorStop(1, 'rgba(239, 68, 68, 0.2)');
+
+    // Kalau data cuma 1, kita pura-purain 7 hari biar chart-nya gak aneh
+    let labelsCal = data.daily.map(i => formatTanggal(i.tanggal));
+    let dataMasuk = data.daily.map(i => i.total_kalori_masuk);
+    let dataBakar = data.daily.map(i => i.total_kalori_keluar);
+    
+    if (labelsCal.length === 1) {
+        labelsCal = [formatTanggal(new Date(Date.now() - 86400000).toISOString().split('T')[0]), labelsCal[0]];
+        dataMasuk = [0, dataMasuk[0]];
+        dataBakar = [0, dataBakar[0]];
+    }
+
+    cChart = new Chart(ctxCal, {
+        type: 'bar', 
+        data: { 
+            labels: labelsCal, 
+            datasets: [
+                { 
+                    label: 'Masuk', 
+                    data: dataMasuk, 
+                    backgroundColor: gradientBlue, 
+                    borderRadius: 6, 
+                    barPercentage: 0.6,
+                    categoryPercentage: 0.8
+                }, 
+                { 
+                    label: 'Bakar', 
+                    data: dataBakar, 
+                    backgroundColor: gradientRed, 
+                    borderRadius: 6,
+                    barPercentage: 0.6,
+                    categoryPercentage: 0.8
+                }
+            ] 
+        },
+        options: { 
+            responsive: true, 
+            maintainAspectRatio: false,
+            plugins: { 
+                legend: { 
+                    position: 'top', 
+                    labels: { 
+                        boxWidth: 12, 
+                        usePointStyle: true,
+                        pointStyle: 'circle'
+                    } 
+                },
+                tooltip: {
+                    backgroundColor: 'rgba(15, 23, 42, 0.9)',
+                    titleFont: { size: 13 },
+                    bodyFont: { size: 13 },
+                    padding: 10,
+                    cornerRadius: 8
+                }
+            }, 
+            scales: { 
+                x: { 
+                    grid: { display: false } 
+                }, 
+                y: { 
+                    beginAtZero: true,
+                    suggestedMax: 2000, // Biar kalau kosong, batas atasnya gak 1.0
+                    grid: { color: 'rgba(255,255,255,0.05)' },
+                    border: { display: false }
+                } 
+            } 
+        }
     });
-    wChart = new Chart(document.getElementById('weightChart'), {
-        type: 'line', data: { labels: data.weight.map(i => i.tanggal), datasets: [{ label: 'Berat', data: data.weight.map(i => i.berat), borderColor: '#10b981', fill: true, tension: 0.4 }] },
-        options: { responsive: true, maintainAspectRatio: false }
+
+    // ==========================================
+    // 2. GRAFIK BERAT BADAN (Line Chart)
+    // ==========================================
+    const ctxWeight = document.getElementById('weightChart').getContext('2d');
+    
+    // Gradient Hijau
+    let gradientGreen = ctxWeight.createLinearGradient(0, 0, 0, 200);
+    gradientGreen.addColorStop(0, 'rgba(16, 185, 129, 0.4)'); 
+    gradientGreen.addColorStop(1, 'rgba(16, 185, 129, 0)');
+
+    let labelsWeight = data.weight.map(i => formatTanggal(i.tanggal));
+    let dataWeight = data.weight.map(i => i.berat);
+    
+    if (labelsWeight.length === 1) {
+        labelsWeight = [formatTanggal(new Date(Date.now() - 86400000).toISOString().split('T')[0]), labelsWeight[0]];
+        dataWeight = [dataWeight[0], dataWeight[0]]; // Bikin garis datar
+    }
+
+    wChart = new Chart(ctxWeight, {
+        type: 'line', 
+        data: { 
+            labels: labelsWeight, 
+            datasets: [{ 
+                label: 'Berat (kg)', 
+                data: dataWeight, 
+                borderColor: '#10b981', 
+                borderWidth: 3,
+                backgroundColor: gradientGreen, 
+                fill: true, 
+                tension: 0.4,
+                pointBackgroundColor: '#10b981',
+                pointBorderColor: '#0b0f19',
+                pointBorderWidth: 2,
+                pointRadius: 5,
+                pointHoverRadius: 7
+            }] 
+        },
+        options: { 
+            responsive: true, 
+            maintainAspectRatio: false,
+            plugins: { 
+                legend: { display: false },
+                tooltip: {
+                    backgroundColor: 'rgba(15, 23, 42, 0.9)',
+                    titleFont: { size: 13 },
+                    bodyFont: { size: 13 },
+                    padding: 10,
+                    cornerRadius: 8,
+                    callbacks: {
+                        label: function(context) {
+                            return context.parsed.y + ' kg';
+                        }
+                    }
+                }
+            }, 
+            scales: { 
+                x: { 
+                    grid: { display: false } 
+                }, 
+                y: { 
+                    beginAtZero: false, // Berat gak mulai dari 0
+                    grid: { color: 'rgba(255,255,255,0.05)' },
+                    border: { display: false },
+                    ticks: {
+                        callback: function(value) { return value + ' kg'; }
+                    }
+                } 
+            } 
+        }
     });
 }
 
