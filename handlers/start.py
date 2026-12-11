@@ -13,7 +13,8 @@ from utils.state import set_onboarding_wizard, get_onboarding_wizard, clear_onbo
 from database.queries import (
     get_user_profile, save_user_profile, get_total_air_hari_ini, get_berat_terakhir,
     set_chat_mode, cek_status_vip, get_statistik_user, get_user_full_stats,
-    get_user_streak, toggle_reminder, get_total_makro_hari_ini
+    get_user_streak, toggle_reminder, get_total_makro_hari_ini,
+    list_payment_packages, activate_trial, get_user_package_type
 )
 from database.db import get_db
 from config import ADMIN_ID
@@ -58,23 +59,57 @@ async def kirim_sambutan(message: Message, state: FSMContext):
         await set_chat_mode(user_id, False)
         await clear_gym_wizard(user_id)
 
-        is_vip_db = await cek_status_vip(user_id)
         is_admin = (user_id == str(ADMIN_ID))
-        is_vip = is_vip_db or is_admin
+
+        # Admin selalu bypass
+        if is_admin:
+            is_vip_db = True
+            is_vip = True
+        else:
+            is_vip_db = await cek_status_vip(user_id)
+            is_vip = is_vip_db
 
         if not is_vip:
-            logger.info(f"User {user_id} bukan VIP, ngirim menu Minta Akses.")
-            builder = InlineKeyboardBuilder()
-            builder.button(text="🔓 Minta Izin Akses", callback_data="req_access")
-            await message.answer(
+            # USER BELUM BAYAR / EXPIRED - Tampilkan 3 paket
+            logger.info(f"User {user_id} bukan VIP/Expired, tampilkan menu 3 paket.")
+            packages = await list_payment_packages()
+
+            # Filter hanya yang aktif dan urutkan: trial, vip14, vip30
+            package_order = {'trial': 0, 'vip14': 1, 'vip30': 2}
+            packages.sort(key=lambda p: package_order.get(p['package_id'], 99))
+
+            teks = (
                 "🔒 <b>AKSES TERBATAS</b>\n\n"
-                "Bot ini masih dalam tahap uji coba terbatas.\n"
-                "Silakan minta izin akses ke Admin untuk bisa menggunakan bot ini.",
-                reply_markup=builder.as_markup(),
-                parse_mode="HTML"
+                "Untuk menggunakan GymMate, pilih paket di bawah:\n\n"
             )
+
+            builder = InlineKeyboardBuilder()
+
+            for pkg in packages:
+                if pkg['package_id'] == 'trial':
+                    teks += "🧪 <b>Trial 1 Hari</b> — <b>GRATIS</b>\n"
+                    teks += "   Coba semua fitur premium 1 hari penuh\n\n"
+                    builder.button(text="🧪 Coba Gratis 1 Hari", callback_data="pkg_trial")
+                elif pkg['package_id'] == 'vip14':
+                    teks += f"⚡ <b>VIP Hemat 14 Hari</b> — <b>Rp {pkg['price']:,}</b>\n"
+                    teks += "   Akses premium 2 minggu penuh\n\n"
+                    builder.button(text=f"⚡ VIP 14 Hari - Rp {pkg['price']:,}", callback_data="pkg_vip14")
+                elif pkg['package_id'] == 'vip30':
+                    teks += f"👑 <b>VIP Sultan 30 Hari</b> — <b>Rp {pkg['price']:,}</b>\n"
+                    teks += "   Akses premium 1 bulan penuh (Best Value!)\n\n"
+                    builder.button(text=f"👑 VIP 30 Hari - Rp {pkg['price']:,}", callback_data="pkg_vip30")
+
+            teks += "━━━━━━━━━━━━━━━━━━━━\n"
+            teks += "<i>Pilih paket untuk memulai. Trial gratis hanya 1x per akun Telegram.</i>"
+
+            builder.adjust(1)
+            builder.button(text="❓ Bantuan", callback_data="menu_help")
+            builder.adjust(1)
+
+            await message.answer(teks, parse_mode="HTML", reply_markup=builder.as_markup())
             return
 
+        # USER SUDAH VIP / ADMIN
         user = await get_user_profile(user_id)
 
         if not user:
@@ -354,3 +389,187 @@ async def callback_menu_help(callback: CallbackQuery):
         try: await callback.message.edit_text(teks, parse_mode="HTML", reply_markup=builder.as_markup())
         except Exception: await callback.message.answer(teks, parse_mode="HTML", reply_markup=builder.as_markup())
     except Exception as e: logger.error(f"[menu_help] error: {e}")
+
+
+# ==========================================
+# --- CALLBACK HANDLERS UNTUK PAKET PEMBAYARAN ---
+# ==========================================
+
+@router.callback_query(F.data == "pkg_trial")
+async def callback_pkg_trial(callback: CallbackQuery):
+    """User pilih Trial 1 Hari Gratis - Auto activate"""
+    try:
+        await callback.answer()
+        user_id = str(callback.from_user.id)
+
+        # Cek apakah user sudah pernah trial
+        existing_pkg = await get_user_package_type(user_id)
+        if existing_pkg == 'trial':
+            await callback.answer("❌ Lu udah pernah pakai Trial gratis sebelumnya!", show_alert=True)
+            return
+
+        # Aktifkan trial
+        success = await activate_trial(user_id)
+        if not success:
+            await callback.answer("❌ Gagal mengaktifkan trial. Coba lagi nanti.", show_alert=True)
+            return
+
+        # Langsung minta onboarding jika belum punya profil
+        user = await get_user_profile(user_id)
+        if not user:
+            await set_onboarding_wizard(user_id, 'nama', {})
+            await callback.message.edit_text(
+                "🎉 <b>TRIAL 1 HARI DIAKTIFKAN!</b>\n\n"
+                "Selamat! Lu sekarang bisa akses semua fitur GymMate selama 1 hari GRATIS! 🔥\n\n"
+                "Sebelum mulai, kenalin diri lu dulu ya.\n\nSiapa <b>nama panggilan</b> lu?",
+                parse_mode="HTML"
+            )
+            return
+
+        # Sudah punya profil, masuk dashboard
+        from keyboards.menus import buat_menu_utama, teks_menu_utama
+        ringkasan = await buat_ringkasan_dashboard(user_id)
+        teks = f"🎉 <b>TRIAL 1 HARI DIAKTIFKAN!</b>\n\nSelamat! Lu sekarang bisa akses semua fitur GymMate selama 1 hari GRATIS! 🔥\n\nHalo <b>{user['nama']}</b>! 👋\n\n" + teks_menu_utama(ringkasan)
+
+        try:
+            await callback.message.edit_text(teks, parse_mode="HTML", reply_markup=buat_menu_utama(user_id, WEBAPP_URL, True))
+        except Exception:
+            await callback.message.answer(teks, parse_mode="HTML", reply_markup=buat_menu_utama(user_id, WEBAPP_URL, True))
+
+    except Exception as e:
+        logger.error(f"[pkg_trial] error: {e}")
+        await callback.answer("❌ Terjadi kesalahan.", show_alert=True)
+
+
+@router.callback_query(F.data == "pkg_vip14")
+async def callback_pkg_vip14(callback: CallbackQuery):
+    """User pilih VIP Hemat 14 Hari - Arahkan ke pembayaran"""
+    try:
+        await callback.answer("⏳ Mengambil detail paket...")
+        user_id = str(callback.from_user.id)
+
+        from database.queries import get_payment_package
+        from services.payment import create_qris_transaction
+        import uuid, io, qrcode
+        from aiogram.types import BufferedInputFile
+
+        pkg = await get_payment_package("vip14")
+        if not pkg:
+            await callback.answer("❌ Paket tidak ditemukan.", show_alert=True)
+            return
+
+        trx_id = str(uuid.uuid4())[:8].upper()
+        result = await create_qris_transaction(order_id=trx_id, user_id=user_id, amount=pkg['price'])
+        if not result:
+            await callback.answer("❌ Gagal generate QRIS ke Midtrans.", show_alert=True)
+            return
+
+        # Store the transaction in DB first (pending) so webhook can complete it
+        from database.queries import catat_payment_event
+        await catat_payment_event(trx_id, user_id, pkg['price'], "PENDING")
+
+        qr_url = result.get("qr_url") or result.get("qr_string")
+        if not qr_url:
+            await callback.answer("❌ QRIS URL tidak tersedia dari Midtrans.", show_alert=True)
+            return
+
+        # Generate QR code image from the QRIS string/URL
+        qr_img = qrcode.make(qr_url)
+        buf = io.BytesIO()
+        qr_img.save(buf, format="PNG")
+        buf.seek(0)
+
+        teks = (
+            f"💳 <b>Pembayaran {pkg['name']}</b>\n\n"
+            f"📦 Nominal: <b>Rp {pkg['price']:,}</b>\n"
+            f"📋 Order ID: {trx_id}\n\n"
+            "Silakan scan QR code di bawah untuk membayar.\n"
+            "Setelah selesai, bot akan mengaktifkan VIP otomatis."
+        )
+        from aiogram.utils.keyboard import InlineKeyboardBuilder
+        builder = InlineKeyboardBuilder()
+        builder.button(text="🔄 Cek Status Pembayaran", callback_data=f"check_status_{trx_id}")
+        builder.button(text="🔙 Kembali ke Menu Paket", callback_data="menu_utama")
+        builder.adjust(1)
+
+        try:
+            await callback.message.delete()
+        except Exception:
+            pass
+        await callback.message.answer_photo(
+            BufferedInputFile(buf.read(), filename=f"qris_{trx_id}.png"),
+            caption=teks,
+            parse_mode="HTML",
+            reply_markup=builder.as_markup(),
+        )
+
+    except Exception as e:
+        logger.error(f"[pkg_vip14] error: {e}")
+        await callback.answer("❌ Terjadi kesalahan.", show_alert=True)
+
+
+@router.callback_query(F.data == "pkg_vip30")
+async def callback_pkg_vip30(callback: CallbackQuery):
+    """User pilih VIP Sultan 30 Hari - Arahkan ke pembayaran"""
+    try:
+        await callback.answer("⏳ Mengambil detail paket...")
+        user_id = str(callback.from_user.id)
+
+        from database.queries import get_payment_package
+        from services.payment import create_qris_transaction
+        import uuid, io, qrcode
+        from aiogram.types import BufferedInputFile
+
+        pkg = await get_payment_package("vip30")
+        if not pkg:
+            await callback.answer("❌ Paket tidak ditemukan.", show_alert=True)
+            return
+
+        trx_id = str(uuid.uuid4())[:8].upper()
+        result = await create_qris_transaction(order_id=trx_id, user_id=user_id, amount=pkg['price'])
+        if not result:
+            await callback.answer("❌ Gagal generate QRIS ke Midtrans.", show_alert=True)
+            return
+
+        # Store the transaction in DB first (pending) so webhook can complete it
+        from database.queries import catat_payment_event
+        await catat_payment_event(trx_id, user_id, pkg['price'], "PENDING")
+
+        qr_url = result.get("qr_url") or result.get("qr_string")
+        if not qr_url:
+            await callback.answer("❌ QRIS URL tidak tersedia dari Midtrans.", show_alert=True)
+            return
+
+        # Generate QR code image from the QRIS string/URL
+        qr_img = qrcode.make(qr_url)
+        buf = io.BytesIO()
+        qr_img.save(buf, format="PNG")
+        buf.seek(0)
+
+        teks = (
+            f"💳 <b>Pembayaran {pkg['name']}</b>\n\n"
+            f"📦 Nominal: <b>Rp {pkg['price']:,}</b>\n"
+            f"📋 Order ID: {trx_id}\n\n"
+            "Silakan scan QR code di bawah untuk membayar.\n"
+            "Setelah selesai, bot akan mengaktifkan VIP otomatis."
+        )
+        from aiogram.utils.keyboard import InlineKeyboardBuilder
+        builder = InlineKeyboardBuilder()
+        builder.button(text="🔄 Cek Status Pembayaran", callback_data=f"check_status_{trx_id}")
+        builder.button(text="🔙 Kembali ke Menu Paket", callback_data="menu_utama")
+        builder.adjust(1)
+
+        try:
+            await callback.message.delete()
+        except Exception:
+            pass
+        await callback.message.answer_photo(
+            BufferedInputFile(buf.read(), filename=f"qris_{trx_id}.png"),
+            caption=teks,
+            parse_mode="HTML",
+            reply_markup=builder.as_markup(),
+        )
+
+    except Exception as e:
+        logger.error(f"[pkg_vip30] error: {e}")
+        await callback.answer("❌ Terjadi kesalahan.", show_alert=True)

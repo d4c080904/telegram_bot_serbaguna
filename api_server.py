@@ -68,21 +68,25 @@ def verify_telegram_data(init_data: str) -> dict:
         return None
 
 async def get_vip_user(request: Request):
-    # --- BYPASS TOTAL BUAT DEBUGGING (SEMENTARA) ---
-    logger.warning("⚠️ BYPASS TOTAL AKTIF. Paksa masuk sebagai Admin (7193308926).")
-    return "7193308926"
-    
-    # (Kode asli di bawah ini di-comment biar gak jalan)
-    # init_data = request.headers.get("X-Telegram-Init-Data")
-    # if not init_data or len(init_data) < 10:
-    #     return "7193308926" 
-    # user_data = verify_telegram_data(init_data)
-    # if not user_data: 
-    #     return "7193308926" 
-    # user_id = str(user_data.get("id"))
-    # is_vip = await cek_status_vip(user_id)
-    # if not is_vip: raise HTTPException(status_code=403, detail="Akses ditolak: Anda bukan VIP")
-    # return user_id
+    init_data = request.headers.get("X-Telegram-Init-Data")
+    if not init_data or len(init_data) < 10:
+        # Fallback: jika tidak ada initData (misal akses dari web browser langsung),
+        # cek apakah ada user_id di query param (untuk testing)
+        user_id = request.query_params.get("user_id")
+        if user_id:
+            is_vip = await cek_status_vip(user_id)
+            if not is_vip: raise HTTPException(status_code=403, detail="Akses ditolak: Anda bukan VIP")
+            return user_id
+        raise HTTPException(status_code=401, detail="Unauthorized: Missing Telegram Init Data")
+
+    user_data = verify_telegram_data(init_data)
+    if not user_data:
+        raise HTTPException(status_code=401, detail="Unauthorized: Invalid Telegram Data")
+
+    user_id = str(user_data.get("id"))
+    is_vip = await cek_status_vip(user_id)
+    if not is_vip: raise HTTPException(status_code=403, detail="Akses ditolak: Anda bukan VIP")
+    return user_id
 
 @app.post("/webhook/qris")
 async def webhook_qris(request: Request):
@@ -152,8 +156,18 @@ async def webhook_qris(request: Request):
                 return {"status": "ignored", "message": "Gagal mencatat transaksi"}
 
             if status in ("settlement", "capture", "success"):
-                await aktifkan_premium(user_id, days=30)
-                return {"status": "success", "message": "VIP Activated"}
+                # Tentukan durasi berdasarkan amount
+                from database.queries import get_payment_package
+                pkg = None
+                if amount == 25000:
+                    pkg = await get_payment_package("vip14")
+                elif amount == 49000:
+                    pkg = await get_payment_package("vip30")
+                elif amount == 50000:
+                    pkg = await get_payment_package("vip30")  # legacy
+                days = pkg['days_valid'] if pkg else 30
+                await aktifkan_premium(user_id, days=days)
+                return {"status": "success", "message": f"VIP Activated ({days} days)"}
             else:
                 return {"status": "ignored", "message": f"Status bukan success: {status}"}
 

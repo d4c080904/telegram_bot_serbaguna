@@ -50,9 +50,15 @@ async def setup_db():
             is_active BOOLEAN DEFAULT TRUE,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )''')
-        # Insert default packages
+        # Insert default packages - 3 paket baru sesuai Handover V6
         await conn.execute('''INSERT INTO payment_packages (package_id, name, description, price, days_valid)
-            VALUES ('vip30', 'GymMate VIP 30 Hari', 'Akses premium 30 hari', 50000, 30)
+            VALUES ('trial', 'Trial 1 Hari Gratis', 'Coba semua fitur GymMate selama 1 hari gratis', 0, 1)
+            ON CONFLICT (package_id) DO NOTHING''')
+        await conn.execute('''INSERT INTO payment_packages (package_id, name, description, price, days_valid)
+            VALUES ('vip14', 'VIP Hemat 14 Hari', 'Akses premium 14 hari - Hemat', 25000, 14)
+            ON CONFLICT (package_id) DO NOTHING''')
+        await conn.execute('''INSERT INTO payment_packages (package_id, name, description, price, days_valid)
+            VALUES ('vip30', 'VIP Sultan 30 Hari', 'Akses premium 30 hari - Sultan', 49000, 30)
             ON CONFLICT (package_id) DO NOTHING''')
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_user_id ON histori_chat(user_id)")
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_chat_user ON chat_messages(user_id, id)")
@@ -71,4 +77,8 @@ async def setup_db():
         await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS current_streak INTEGER DEFAULT 0")
         await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS last_streak_date DATE")
         await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS reminder_enabled BOOLEAN DEFAULT TRUE")
+
+        # Package type untuk membedakan Trial vs VIP
+        await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS package_type VARCHAR(20) DEFAULT NULL")
+
         logger.info("✅ Semua tabel PostgreSQL siap")

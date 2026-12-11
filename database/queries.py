@@ -500,6 +500,22 @@ async def approve_user_access(user_id, days=3):
             return True
     except Exception as e: logger.error(f"approve_user_access error: {e}"); return False
 
+async def activate_trial(user_id):
+    """Aktivasi trial 1 hari gratis untuk user baru"""
+    try:
+        async with await get_db() as conn:
+            await conn.execute('''UPDATE users SET premium_until = CURRENT_TIMESTAMP + INTERVAL '1 day', package_type = 'trial', is_banned = FALSE WHERE user_id = $1''', str(user_id))
+            return True
+    except Exception as e: logger.error(f"activate_trial error: {e}"); return False
+
+async def get_user_package_type(user_id):
+    """Ambil tipe paket user (trial, vip14, vip30, dll)"""
+    try:
+        async with await get_db() as conn:
+            row = await conn.fetchrow("SELECT package_type FROM users WHERE user_id = $1", str(user_id))
+            return row['package_type'] if row else None
+    except Exception as e: logger.error(f"get_user_package_type error: {e}"); return None
+
 async def reject_user_access(user_id):
     try:
         async with await get_db() as conn:
@@ -616,3 +632,47 @@ async def toggle_reminder(user_id):
             await conn.execute("UPDATE users SET reminder_enabled = $1 WHERE user_id = $2", new_status, str(user_id))
             return new_status
     except Exception as e: logger.error(f"toggle_reminder error: {e}"); return False
+
+
+# ==========================================
+# --- AUTO CLEANUP TRIAL EXPIRED ---
+# ==========================================
+async def auto_clean_expired_trials():
+    """
+    Hapus PERMANEN data user yang:
+    - package_type = 'trial'
+    - premium_until sudah lewat > 3 hari
+    """
+    try:
+        async with await get_db() as conn:
+            # Cari user trial yang sudah expired > 3 hari
+            rows = await conn.fetch('''
+                SELECT user_id FROM users
+                WHERE package_type = 'trial'
+                AND premium_until <= CURRENT_TIMESTAMP - INTERVAL '3 days'
+            ''')
+
+            deleted_count = 0
+            for row in rows:
+                user_id = str(row['user_id'])
+                # Hapus semua data user terkait
+                await conn.execute("DELETE FROM food_logs WHERE user_id = $1", user_id)
+                await conn.execute("DELETE FROM water_logs WHERE user_id = $1", user_id)
+                await conn.execute("DELETE FROM weight_logs WHERE user_id = $1", user_id)
+                await conn.execute("DELETE FROM workout_logs WHERE user_id = $1", user_id)
+                await conn.execute("DELETE FROM user_profiles WHERE user_id = $1", user_id)
+                await conn.execute("DELETE FROM gym_profile WHERE user_id = $1", user_id)
+                await conn.execute("DELETE FROM histori_chat WHERE user_id = $1", user_id)
+                await conn.execute("DELETE FROM chat_messages WHERE user_id = $1", user_id)
+                await conn.execute("DELETE FROM chat_sessions WHERE user_id = $1", user_id)
+                await conn.execute("DELETE FROM wizard_states WHERE user_id = $1", user_id)
+                await conn.execute("DELETE FROM payment_events WHERE user_id = $1", user_id)
+                await conn.execute("DELETE FROM gym_logs WHERE user_id = $1", user_id)
+                await conn.execute("DELETE FROM users WHERE user_id = $1", user_id)
+                deleted_count += 1
+                logger.info(f"🗑️ Auto-cleanup: Data user {user_id} (trial expired > 3 hari) DIHAPUS PERMANEN")
+
+            return deleted_count
+    except Exception as e:
+        logger.error(f"auto_clean_expired_trials error: {e}");
+        return 0
