@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 router = Router()
 
 # ✅ UPDATE URL CLOUDFLARE TUNNEL BARU
-WEBAPP_URL = "https://basket-literacy-media-why.trycloudflare.com"
+WEBAPP_URL = "https://seasonal-receipt-national-cant.trycloudflare.com"
 
 async def buat_ringkasan_dashboard(user_id):
     air = await get_total_air_hari_ini(user_id)
