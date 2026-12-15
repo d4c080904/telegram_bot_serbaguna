@@ -493,18 +493,27 @@ async def request_access_db(user_id, username):
             return True
     except Exception as e: logger.error(f"request_access_db error: {e}"); return False
 
-async def approve_user_access(user_id, days=3):
+async def approve_user_access(user_id, days=1):
+    """Admin approve manual (backward-compat). Set package_type='trial' agar auto-cleanup bekerja."""
     try:
         async with await get_db() as conn:
-            await conn.execute('''UPDATE users SET premium_until = CURRENT_TIMESTAMP + ($1 || ' days')::interval, is_banned = FALSE, banned_at = NULL, banned_reason = NULL WHERE user_id = $2''', str(days), str(user_id))
+            await conn.execute('''UPDATE users SET premium_until = CURRENT_TIMESTAMP + ($1 || ' days')::interval, package_type = 'trial', is_banned = FALSE, banned_at = NULL, banned_reason = NULL WHERE user_id = $1''', str(days), str(user_id))
             return True
     except Exception as e: logger.error(f"approve_user_access error: {e}"); return False
 
 async def activate_trial(user_id):
-    """Aktivasi trial 1 hari gratis untuk user baru"""
+    """Aktivasi trial 1 hari gratis untuk user baru.
+    INSERT jika user belum ada di tabel users (belum onboarding)."""
     try:
         async with await get_db() as conn:
-            await conn.execute('''UPDATE users SET premium_until = CURRENT_TIMESTAMP + INTERVAL '1 day', package_type = 'trial', is_banned = FALSE WHERE user_id = $1''', str(user_id))
+            await conn.execute('''
+                INSERT INTO users (user_id, nama, umur, tinggi, gender, premium_until, package_type, is_banned)
+                VALUES ($1, NULL, NULL, NULL, NULL, CURRENT_TIMESTAMP + INTERVAL '1 day', 'trial', FALSE)
+                ON CONFLICT (user_id) DO UPDATE SET
+                    premium_until = CURRENT_TIMESTAMP + INTERVAL '1 day',
+                    package_type = 'trial',
+                    is_banned = FALSE
+            ''', str(user_id))
             return True
     except Exception as e: logger.error(f"activate_trial error: {e}"); return False
 

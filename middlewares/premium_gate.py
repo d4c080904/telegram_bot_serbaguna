@@ -29,9 +29,10 @@ class PremiumGateMiddleware(BaseMiddleware):
             if event.text and event.text.startswith(('/start', '/help')):
                 is_exempt = True
         elif isinstance(event, CallbackQuery):
-            # Exempt: akses/minta izin, bantuan, SEMUA callback pembayaran & trial
+            # Exempt: bantuan, SEMUA callback pembayaran & trial
+            # req_access (minta izin admin) DIHAPUS dari exemption: user baru harus pakai Trial di bot
             exempt_callbacks = {
-                'req_access', 'menu_help',           # lama
+                'menu_help',                         # bantuan
                 'pkg_trial', 'pkg_vip14', 'pkg_vip30',  # pilih paket baru
                 'pay_vip14', 'pay_vip30',            # bayar VIP (handler premium.py)
                 'check_status_',                     # cek status (prefix)

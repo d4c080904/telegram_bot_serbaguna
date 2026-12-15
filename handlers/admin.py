@@ -4,7 +4,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup, InlineKeyboardBut
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from config import ADMIN_ID
 from database.queries import (
-    request_access_db, approve_user_access, reject_user_access,
+    approve_user_access, reject_user_access,
     admin_get_stats, admin_list_users, admin_kick_user, admin_unban_user
 )
 from bot_instance import bot
@@ -17,32 +17,8 @@ router = Router()
 def cek_admin(user_id):
     return str(user_id).strip() == str(ADMIN_ID).strip()
 
-# --- FITUR LAMA: REQUEST ACCESS ---
-@router.callback_query(F.data == "req_access")
-async def handle_req_access(callback: CallbackQuery):
-    user_id = callback.from_user.id
-    username = callback.from_user.username or callback.from_user.first_name
-
-    await request_access_db(user_id, username)
-
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [
-            InlineKeyboardButton(text="✅ Setujui (3 Hari)", callback_data=f"approve_{user_id}"),
-            InlineKeyboardButton(text="❌ Tolak", callback_data=f"reject_{user_id}")
-        ]
-    ])
-    
-    try:
-        await bot.send_message(
-            chat_id=ADMIN_ID,
-            text=f"🔔 <b>PENDAFTARAN BARU</b>\n\nUser: @{username}\nID: <code>{user_id}</code>\nIngin meminta izin akses bot.",
-            reply_markup=kb,
-            parse_mode="HTML"
-        )
-        await callback.message.edit_text("⏳ Permintaan Anda sudah dikirim ke Admin. Mohon tunggu persetujuan.")
-    except Exception as e:
-        logger.error(f"Gagal kirim pesan ke admin: {e}")
-        await callback.message.edit_text("❌ Gagal mengirim pesan ke Admin.")
+# --- FITUR BARU: ADMIN DASHBOARD (FASE B) ---
+# Hapus flow lama request access (user baru harus pakai Trial di bot /start)
 
 @router.callback_query(F.data.startswith("approve_"))
 async def handle_approve(callback: CallbackQuery):
