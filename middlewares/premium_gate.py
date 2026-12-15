@@ -29,7 +29,16 @@ class PremiumGateMiddleware(BaseMiddleware):
             if event.text and event.text.startswith(('/start', '/help')):
                 is_exempt = True
         elif isinstance(event, CallbackQuery):
-            if event.data in ['req_access', 'menu_help']:
+            # Exempt: akses/minta izin, bantuan, SEMUA callback pembayaran & trial
+            exempt_callbacks = {
+                'req_access', 'menu_help',           # lama
+                'pkg_trial', 'pkg_vip14', 'pkg_vip30',  # pilih paket baru
+                'pay_vip14', 'pay_vip30',            # bayar VIP (handler premium.py)
+                'check_status_',                     # cek status (prefix)
+                'menu_premium',                      # buka menu premium
+            }
+            # Cek exact match atau prefix (check_status_*)
+            if event.data in exempt_callbacks or any(event.data.startswith(p) for p in exempt_callbacks if p.endswith('_')):
                 is_exempt = True
 
         # 3. CEK BANNED (FAIL-CLOSED) - Jika DB error, block request dan log error
