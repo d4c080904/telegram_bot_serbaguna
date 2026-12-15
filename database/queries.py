@@ -15,6 +15,10 @@ def parse_number(val):
         if match: return float(match.group())
     return 0.0
 
+def now_wib():
+    """Waktu sekarang di Asia/Jakarta (WIB), untuk konsistensi timestamp di DB."""
+    return datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=7)))
+
 async def get_user_profile(user_id):
     try:
         async with await get_db() as conn:
@@ -47,7 +51,7 @@ async def save_user_profile(user_id, nama, umur, berat, tinggi, jenis_kelamin):
             if existing:
                 await conn.execute("UPDATE weight_logs SET berat = $1 WHERE id = $2", berat_float, existing['id'])
             else:
-                await conn.execute("INSERT INTO weight_logs (user_id, tanggal, berat) VALUES ($1, $2, $3)", str(user_id), tanggal_ini, berat_float)
+                await conn.execute("INSERT INTO weight_logs (user_id, tanggal, berat, waktu) VALUES ($1, $2, $3, $4)", str(user_id), tanggal_ini, berat_float, now_wib())
             return True
     except Exception as e: logger.error(f"save_user_profile error: {e}"); return False
 
@@ -64,7 +68,7 @@ async def update_user_weight(user_id, berat_baru):
             if existing:
                 await conn.execute("UPDATE weight_logs SET berat = $1 WHERE id = $2", berat_float, existing['id'])
             else:
-                await conn.execute("INSERT INTO weight_logs (user_id, tanggal, berat) VALUES ($1, $2, $3)", str(user_id), tanggal_ini, berat_float)
+                await conn.execute("INSERT INTO weight_logs (user_id, tanggal, berat, waktu) VALUES ($1, $2, $3, $4)", str(user_id), tanggal_ini, berat_float, now_wib())
             return True
     except Exception as e: logger.error(f"update_user_weight error: {e}"); return False
 
@@ -206,9 +210,9 @@ async def tambah_food_log(user_id, message_id, photo_message_id, photo_hash, nam
             if isinstance(nama, list): nama = ", ".join(map(str, nama))
             else: nama = str(nama)
             
-            await conn.execute('''INSERT INTO food_logs (user_id, message_id, photo_message_id, photo_hash, tanggal, nama_makanan, estimasi_porsi, kalori, protein, karbo, lemak, gula) 
-                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)''', 
-                      str(user_id), message_id, photo_message_id, photo_hash, tanggal_ini, nama, porsi, kal, pro, kar, lem, gul)
+            await conn.execute('''INSERT INTO food_logs (user_id, message_id, photo_message_id, photo_hash, tanggal, nama_makanan, estimasi_porsi, kalori, protein, karbo, lemak, gula, waktu)
+                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)''',
+                      str(user_id), message_id, photo_message_id, photo_hash, tanggal_ini, nama, porsi, kal, pro, kar, lem, gul, now_wib())
             return True
             
     except Exception as e:
@@ -270,7 +274,7 @@ async def tambah_air(user_id, ml):
     try:
         async with await get_db() as conn:
             tanggal_ini = datetime.date.today()
-            await conn.execute("INSERT INTO water_logs (user_id, tanggal, ml) VALUES ($1, $2, $3)", str(user_id), tanggal_ini, ml)
+            await conn.execute("INSERT INTO water_logs (user_id, tanggal, ml, waktu) VALUES ($1, $2, $3, $4)", str(user_id), tanggal_ini, ml, now_wib())
             return True
     except Exception as e: logger.error(f"tambah_air error: {e}"); return False
 
@@ -341,9 +345,9 @@ async def tambah_workout_log(user_id, olahraga, durasi, kalori_terbakar):
     try:
         async with await get_db() as conn:
             tanggal_ini = datetime.date.today()
-            await conn.execute('''INSERT INTO workout_logs (user_id, tanggal, olahraga, durasi, kalori_terbakar) 
-                         VALUES ($1, $2, $3, $4, $5)''', 
-                      str(user_id), tanggal_ini, olahraga, int(durasi), int(kalori_terbakar))
+            await conn.execute('''INSERT INTO workout_logs (user_id, tanggal, olahraga, durasi, kalori_terbakar, waktu)
+                         VALUES ($1, $2, $3, $4, $5, $6)''',
+                      str(user_id), tanggal_ini, olahraga, int(durasi), kalori_terbakar, now_wib())
             return True
     except Exception as e: logger.error(f"tambah_workout_log error: {e}"); return False
 

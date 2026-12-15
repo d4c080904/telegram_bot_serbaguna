@@ -196,11 +196,20 @@ async def proses_gym_wizard(message: Message, wizard: dict):
             await message.reply("❌ Ada format yang salah. Coba lagi.")
             return
             
-        if target not in ('bulking', 'cutting', 'recomp', 'strength') or level not in ('beginner', 'intermediate', 'advanced') or alat not in ('gym_full', 'home_dumbbell', 'home_barbell', 'bodyweight'):
-            await message.reply("❌ Pilihan teks salah. Cek lagi formatnya.")
+        if target not in ('bulking', 'cutting', 'recomp', 'strength') or level not in ('beginner', 'intermediate', 'advanced'):
+            await message.reply("❌ Pilihan target atau level salah. Cek lagi formatnya.")
             return
+        # Alat dibolehkan bebas (user bisa ngetik campuran, misal "dumbbell barbell")
             
-        data_pro = {'mode': 'pro', 'target': target, 'level': level, 'pengalaman': pengalaman, 'frekuensi': frekuensi, 'alat': alat}
+        # Validasi alat (bisa bebas, tapi ambil bagian pertama)
+        valid_alat = ['gym_full', 'home_dumbbell', 'home_barbell', 'bodyweight']
+        if alat not in valid_alat:
+            # coba ambil kata pertama dari input
+            first_alg = alat.split()[0]
+            if first_alg not in valid_alat:
+                await message.reply("❌ Alat tidak valid. Pilih dari: gym_full, home_dumbbell, home_barbell, bodyweight")
+                return
+            alat = first_alg
         await save_gym_profile(user_id, data_pro)
         await clear_gym_wizard(user_id)
         
