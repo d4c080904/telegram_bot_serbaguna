@@ -208,6 +208,7 @@ async def proses_gym_wizard(message: Message, wizard: dict):
         peta_alat = {
             'gym_full': 'gym_full', 'gym': 'gym_full', 'full_gym': 'gym_full',
             'dumbbell': 'home_dumbbell', 'dumbell': 'home_dumbbell', 'dumbble': 'home_dumbbell',
+            'dummbel': 'home_dumbbell', 'dummy': 'home_dumbbell',
             'home_dumbbell': 'home_dumbbell', 'dumbbell_barbell': 'home_dumbbell',
             'barbell': 'home_barbell', 'home_barbell': 'home_barbell',
             'bodyweight': 'bodyweight', 'body_weight': 'bodyweight',

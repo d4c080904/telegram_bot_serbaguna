@@ -1,7 +1,7 @@
 =====================================================
 BLUEPRINT & HANDOVER PROJECT: GYMMATE TELEGRAM BOT & MINI APP
-VERSI: 7.0 (ENTERPRISE - BOT-CENTRIC PAYMENT & ANTI-ABUSE)
-TANGGAL UPDATE: 15 DESEMBER 2026
+VERSI: 7.2 (UPDATE 16 DESEMBER 2026 - TARGET BB, FIX GYM PRO, WAKTU WIB)
+TANGGAL UPDATE: 16 DESEMBER 2026
 =====================================================
 
 [PROMPT SAKTI UNTUK CHAT BARU / CLAUDE]:
@@ -44,7 +44,7 @@ TANGGAL UPDATE: 15 DESEMBER 2026
 - test_payment.py (test webhook Midtrans manual)
 
 =====================================================
-STATUS PROJECT: FASE 1-6 SELESAI, FASE 7 HAMPIR SELESAI (TINGGAL 3 TUGAS BERSIH-BERSIH)
+STATUS PROJECT: FASE 1-7 SELESAI
 =====================================================
 
 [KONSEP BISNIS - BOT CENTRIC PAYMENT]:
@@ -71,154 +71,32 @@ STATUS PROJECT: FASE 1-6 SELESAI, FASE 7 HAMPIR SELESAI (TINGGAL 3 TUGAS BERSIH-
    - Kalau IP/Fingerprint terbentur klaim user LAIN, akses ditolak (HTTP 403 di endpoint client-info).
 
 =====================================================
-ALUR LOGIKA SISTEM (WAJIB DIPAHAMI AI BARU - JANGAN DIUBAH SEMBARANGAN)
+FITUR TERBARU (16 DESEMBER 2026)
 =====================================================
-
-[A] ALUR /START (handlers/start.py)
-- kirim_sambutan(): cek Admin -> bypass. Cek cek_status_vip().
-  - Belum VIP -> tampilkan menu 3 paket (dari list_payment_packages(), urut trial, vip14, vip30).
-  - Sudah VIP tapi belum profil -> onboarding (set_onboarding_wizard 'nama').
-  - Sudah VIP + profil -> dashboard utama (buat_menu_utama + tombol Web Dashboard + tombol Admin Panel khusus admin).
-
-[B] MIDDLEWARE (middlewares/premium_gate.py) - PALING KRITIS, JANGAN DIUBAH TANPA PAHAM
-- Urutan: (1) Admin bebas akses. (2) Cek exempt. (3) Cek banned (fail-closed kalau DB error). (4) Cek VIP. (5) Lewatkan + update_last_active.
-- **EXEMPT** (boleh lewat walau belum VIP): Message `/start`, `/help`. Callback: menu_help, pkg_trial, pkg_vip14, pkg_vip30, pay_vip14, pay_vip30, check_status_* (prefix), menu_premium.
-- **BUG HISTORIS (sudah diperbaiki)**: Sebelumnya pkg_trial/pkg_vip14/pkg_vip30 TIDAK exempt -> user baru klik Trial ditolak "Bukan VIP" (loop selamanya). INI penyebab user harus pakai req_access manual. Jangan sampai regresi: semua callback paket WAJIB exempt.
-
-[C] AKTIFASI TRIAL (callback_pkg_trial di handlers/start.py)
-1. Cek get_user_package_type() == 'trial' -> tolak (sudah pernah trial).
-2. Cek tabel trial_claims by user_id -> tolak kalau sudah klaim.
-3. activate_trial(user_id): INSERT users ... ON CONFLICT DO UPDATE SET premium_until=+1 hari, package_type='trial'.
-   - **PENTING**: DULU cuma UPDATE -> user baru yang belum ada di tabel `users` kena 0 baris, trial TIDAK aktif. Sudah diperbaiki pakai INSERT ... ON CONFLICT.
-4. record_trial_claim(user_id, ip=None, fingerprint=None) -> IP/fingerprint di-upgrade nanti saat buka Mini App.
-5. Belum profil -> onboarding. Sudah profil -> dashboard.
-
-[D] ANTI-BANDEL DI MINI APP (api_server.py POST /api/user/client-info)
-- Dipanggil webapp/script.js (capture_ip_fingerprint) saat Mini App pertama dibuka.
-- IP diambil server-side: header `cf-connecting-ip` (fallback request.client.host). JANGAN ambil IP dari body JSON (bisa dipalsukan).
-- Kalau user package_type='trial': find_trial_clash(user_id, ip, fingerprint) -> kalau ada klaim user LAIN dengan IP/fingerprint sama -> HTTP 403.
-- Kalau aman: update_last_ip() + record_trial_claim() (upgrade IP/fingerprint) + set_user_trial_ip().
-- **CATATAN**: IP Telegram dari bot polling TIDAK bisa didapat (callback Telegram tidak membawa IP klien). Makanya capture IP HANYA lewat Mini App (HTTP). Jangan coba ambil IP dari CallbackQuery.
-
-[E] PEMBAYARAN QRIS (handlers/premium.py + handlers/start.py + services/payment.py)
-- User klik pay_vip14/pay_vip30 -> create_qris_transaction() ke Midtrans -> catat_payment_event(PENDING) -> kirim foto QRIS (qrcode.make) + tombol "Cek Status Pembayaran" (check_status_{trx_id}).
-- Webhook /webhook/qris (api_server.py): rate-limit IP -> cek header x-midtrans-signature (wajib! format timestamp|signature) -> is_signature_recent (max 600 detik) -> cek signature_key di body (HMAC-SHA512 server_key atas "order_id|status|gross_amount") -> cek duplikat payment_events -> catat_payment_event -> kalau status settlement/capture/success -> aktifkan_premium sesuai amount (25000->vip14, 49000/50000->vip30).
-- **BUG KECIL BELUM DIPERBAIKI**: handlers/premium.py:163 `is_premium, expired_at = await cek_status_vip(user_id)` -> cek_status_vip() return boolean SAJA (lihat queries.py), bukan tuple. Baris ini akan TypeError kalau dicapai. Perbaiki: pakai get_user_premium_status() atau cek_status_vip() boolean saja.
-
-[F] SCHEDULER (services/scheduler.py, timezone Asia/Jakarta)
-- 08:00/13:00/20:00 reminder (get_users_for_reminder: VIP aktif, reminder_enabled, belum log makanan 4 jam).
-- 00:05 auto_cut_vip_expired: set premium_until lewat -> set_user_premium(days=0).
-- 03:00 run_auto_cleanup_trials -> auto_clean_expired_trials: hapus PERMANEN semua data user package_type='trial' yang premium_until <= sekarang - 3 hari (food_logs, water_logs, weight_logs, workout_logs, user_profiles, gym_profile, histori_chat, chat_messages, chat_sessions, wizard_states, payment_events, gym_logs, users).
-
-[G] ADMIN (handlers/admin.py, hanya user_id == ADMIN_ID dari config)
-- /admin atau tombol "🔐 Admin Panel" di menu utama -> dashboard stats (total/active/expired/banned/bandel).
-- Filter list user (active/expired/bandel/banned) + pagination 5 + Kick (admin_kick_user: banned + premium_until=now) / Unban (admin_unban_user: +30 hari).
-- **Catatan**: Handler approve_/reject_ masih ada (backward-compat dari flow lama), tapi tombol req_access user sudah tidak exempt -> user tidak bisa lagi minta izin manual. Lihat "YANG BELUM DIBERESKAN" no.1.
-
-[H] DATABASE (database/db.py setup_db())
-- Semua tabel dibuat di setup_db() saat bot start (CREATE TABLE IF NOT EXISTS + ALTER TABLE ADD COLUMN IF NOT EXISTS). Tidak ada migration terpisah.
-- Tabel penting: users (user_id PK, premium_until, package_type, is_banned, banned_reason, trial_ip, trial_fingerprint, last_ip, current_streak, reminder_enabled), user_profiles, payment_packages (seed 3 paket), payment_events, trial_claims (user_id UNIQUE, ip_address NULLABLE, fingerprint), food_logs, water_logs, weight_logs, workout_logs, gym_profile, chat_messages, wizard_states.
-- **PERINGATAN**: trial_claims.ip_address dulu NOT NULL -> sudah di-DROP NOT NULL pakai ALTER di setup_db. Kalau tabel lama masih NOT NULL, ALTER di atas yang memperbaikinya. Query INSERT dengan ip=None akan error kalau ALTER belum jalan.
+1. **Fitur Target BB**: User bisa set target BB. Kalori di dashboard kalori (via `adaptive_tdee`) disesuaikan secara otomatis untuk mencapai target tersebut (defisit/surplus bertahap, aman dari BMR). Tombol di menu Progress.
+2. **Fix Gym Pro**: Alat latihan sekarang bebas teks, tidak kaku (validasi fleksibel).
+3. **Waktu Indonesia (WIB)**: Log makanan, air, berat, workout sekarang disimpan dengan waktu WIB (via helper `now_wib`), bukan UTC.
 
 =====================================================
-YANG SUDAH SELESAI (TINGGAL VERIFIKASI, JANGAN Dikerjakan ULANG)
+YANG SUDAH SELESAI
 =====================================================
 
-1. [x] **Update Database (SQL)**: 3 paket (trial 0/1 hari, vip14 25000/14 hari, vip30 49000/30 hari) di tabel payment_packages + kolom package_type di users. (database/db.py)
-2. [x] **Sistem Auto-Cleanup**: auto_clean_expired_trials() di queries.py + jadwal jam 03:00 di scheduler.py.
-3. [x] **Cabut Bypass Darurat**: Di api_server.py TIDAK ADA lagi `return "7193308926"`. get_vip_user() verifikasi initData asli (HMAC-SHA256 WebAppData) + anti-replay auth_date >24 jam ditolak. Admin bypass HANYA dari initData terverifikasi (user_id == ADMIN_ID).
-4. [x] **Update UI Bot (Gatekeeper)**:
-   - handlers/start.py: belum VIP -> menu 3 paket; VIP -> menu utama.
-   - handlers/premium.py: generate QRIS Midtrans pakai qrcode.
-   - keyboards/menus.py: tombol "Web Dashboard (VIP)" tetap ada untuk VIP/Admin + tombol "🔐 Admin Panel" khusus admin.
-5. [x] **Fix pkg_trial ditolak middleware**: semua callback paket (pkg_*, pay_*, check_status_*, menu_premium) sudah exempt.
-6. [x] **Fix activate_trial**: INSERT ... ON CONFLICT DO UPDATE (user baru langsung aktif trial).
-7. [x] **Anti-Bandel**: tabel trial_claims + find_trial_clash + record_trial_claim + endpoint POST /api/user/client-info + capture fingerprint di webapp/script.js. (commit 6330d4f, sudah di-push & ditarik VPS)
-8. [x] **Test Webhook Midtrans**: test_payment.py sudah ada (generate signature HMAC-SHA512 + kirim ke /webhook/qris). BELUM dijalankan di VPS (lihat tugas no.3 di bawah).
+1. [x] **Update Database (SQL)**: 3 paket, package_type users, target_weight di users.
+2. [x] **Sistem Auto-Cleanup**: auto_clean_expired_trials() + jadwal jam 03:00.
+3. [x] **Cabut Bypass Darurat**: Verifikasi initData WebAppData asli.
+4. [x] **Update UI Bot (Gatekeeper)**.
+5. [x] **Anti-Bandel**: IP/fingerprint clash, endpoint client-info, revoke_trial_access.
+6. [x] **Test Webhook Midtrans**: test_payment.py.
+7. [x] **Clean up req_access**: Tombol mati dihapus.
+8. [x] **Fix bug premium.py**: Gunakan get_user_premium_status (tuple).
+9. [x] **Fitur Target BB**: Atur/hapus di Progress, kalori sesuaikan (adaptive_tdee), tampil di Dashboard & Profil Gym.
+10. [x] **Fix Gym Pro**: Alat latihan fleksibel.
+11. [x] **Waktu WIB (Log)**: Insert log pakai waktu WIB.
 
 =====================================================
-YANG BELUM DIBERESKAN (KERJAKAN INI, URUTAN PRIORITAS)
+YANG BELUM DIBERESKAN / PERLU PERHATIAN
 =====================================================
 
-1. [ ] **Bersihkan sisa flow lama `req_access` (tombol mati)**:
-   - Handler `req_access` di handlers/admin.py SUDAH DIHAPUS, tapi TOMBOLNYA masih ada di:
-     - handlers/start.py:156, :245, :387 (tombol "🔓 Minta Izin Akses")
-     - middlewares/premium_gate.py:53, :66, :81 (tombol saat banned/DB error/bukan VIP)
-   - Tombol ini MATI (tidak ada handler, tidak exempt) -> user klik tidak ada respons. Ganti tombolnya jadi callback `menu_premium` atau `pkg_trial` / arahkan ke menu paket. Jangan biarkan tombol mati.
-   - Handler approve_/reject_ di admin.py boleh dibiarkan (tidak berbahaya, hanya admin yang bisa akses) ATAU dihapus sekalian. Kalau dihapus, hapus juga import approve_user_access/reject_user_access dari admin.py.
-
-2. [ ] **Panggil revoke_trial_access() di endpoint client-info**:
-   - Fungsi revoke_trial_access() SUDAH ADA di queries.py:588 dan SUDAH DI-IMPORT di api_server.py:42, TAPI BELUM DIPANGGIL di mana-mana.
-   - Di endpoint POST /api/user/client-info: saat find_trial_clash() menemukan tabrakan, sebelum raise HTTPException(403), panggil `await revoke_trial_access(user_id, "Multi-account terdeteksi (IP/fingerprint duplikat)")` supaya trial bandel langsung dicabut (is_banned=TRUE, premium_until=sekarang).
-   - Ingat: revoke_trial_access hanya bekerja kalau package_type='trial'.
-
-3. [ ] **Test Webhook Midtrans di VPS**:
-   - Jalankan test_payment.py di VPS (lihat SOP di bawah) untuk memastikan /webhook/qris menerima signature valid dan mengaktifkan premium.
-   - Perhatikan: test_payment.py saat ini generate signature format `timestamp|HMAC` di header `x-midtrans-signature` DAN `signature_key` di body. Webhook di api_server.py cek KEDUANYA. Kalau test gagal, samakan rumusnya dengan yang ada di webhook (baca api_server.py dulu), jangan ubah webhook membabi buta.
-
-4. [ ] **Perbaiki bug handlers/premium.py:163**:
-   - `is_premium, expired_at = await cek_status_vip(user_id)` -> cek_status_vip() return bool saja.
-   - Ganti pakai get_user_premium_status(user_id) (return tuple) atau cek boolean saja. Import yang benar sudah ada? Cek import di premium.py dulu.
-
-5. [ ] **BotFather (MANUAL oleh user, bukan Claude)**:
-   - Hapus settingan Web App URL di Menu Button (biar tombol kiri bawah jadi `/start` biasa).
-   - Set URL Mini App yang benar sesuai tunnel Cloudflare yang sedang aktif.
-
-6. [ ] **WEBAPP_URL**: Saat ini hardcode di handlers/start.py:26. Setiap ganti tunnel Cloudflare, WAJIB update URL ini + restart bot. (Opsional diperbaiki: pindah ke config.py/env.)
-
-=====================================================
-CARA MENJALANKAN & EDIT DI VPS (SOP V7)
-=====================================================
-
-1. SSH ke VPS: `ssh temen@202.155.143.190 -p 21068` (Pass: Temen@Sandbox26)
-2. Masuk project: `cd /root/bot_gym`
-3. Update kode dari laptop: `git pull origin main`
-4. Restart bot:
-   ```bash
-   pkill -9 -f "python main.py"
-   rm bot.log
-   nohup venv/bin/python main.py > bot.log 2>&1 &
-   ```
-5. Cek log:
-   ```bash
-   tail -f bot.log        # real-time, Ctrl+C untuk keluar
-   tail -100 bot.log      # 100 baris terakhir
-   ```
-6. Jalankan Cloudflare Tunnel (di terminal terpisah):
-   ```bash
-   ./cloudflared tunnel --url http://localhost:8000
-   ```
-   *(Catat URL HTTPS yang muncul, update `WEBAPP_URL` di `handlers/start.py` & BotFather).*
-
-[PERINTAH GIT DARI LAPTOP (Windows PowerShell)]:
-```powershell
-cd D:\bot_gym
-git status
-git add <file-yang-diubah>
-git commit -m "pesan commit"
-git push origin main
-```
-
-[PERINTAH TEST WEBHOOK (jalankan di VPS setelah bot nyala)]:
-```bash
-cd /root/bot_gym
-venv/bin/python test_payment.py
-```
-
-=====================================================
-CATATAN PENTING KEAMANAN PEMBAYARAN
-=====================================================
-- **JANGAN LUPA**: Di `api_server.py` kita pakai SHA512 Webhook Midtrans yang memvalidasi `signature_key` dari body.
-- Webhook juga WAJIB header `x-midtrans-signature` format `timestamp|signature` (HMAC-SHA512 server_key atas timestamp|order_id|status|gross_amount), dan timestamp tidak boleh lebih tua 600 detik (is_signature_recent).
-- Saat testing webhook manual, hitung signature dengan rumus Midtrans: `SHA512(order_id + status_code + gross_amount + ServerKey)` UNTUK signature_key di body. Untuk header, pakai format timestamp di atas. Baca api_server.py sebelum menebak rumus.
-- Jangan pernah log `MIDTRANS_SERVER_KEY` ke console publik.
-- .env di VPS berisi MIDTRANS_IS_PRODUCTION=true saat ini -> pastikan Server Key yang dipakai sesuai environment (sandbox vs production). Jangan tertukar.
-
-=====================================================
-RIWAYATsingkat PERUBAHAN (git log terakhir)
-=====================================================
-- 6330d4f feat: Anti-Bandel (multi-account: catat IP + fingerprint, tolak Trial kalau duplikat)
-- 5f4ad78 Fix: Trial activation + remove old request access flow
-- 9662195 Fix: Exempt payment/trial callbacks from middleware block
-- ef790e4 Fix: add missing ADMIN_ID import in api_server.py
-Branch: main. Remote: origin (GitHub telegram_bot_serbaguna).
+1. [ ] **Error AI Gym Pro (/gym)**: Sering error tanpa panggil Groq API. Diduga issue import `MODEL_GROQ_LIST` (nilainya kosong karena init-nya asynchronous di main.py tapi di-import saat module-load). **Prioritas: Perbaiki cara akses `MODEL_GROQ_LIST` supaya dinamis/getter**.
+2. [ ] **Test Webhook Midtrans di VPS**: Jalankan test_payment.py di VPS.
+3. [ ] **WEBAPP_URL**: Saat ini hardcode di handlers/start.py:26. Setiap ganti tunnel Cloudflare, WAJIB update URL ini + restart bot. (Opsional diperbaiki: pindah ke config.py/env.)
