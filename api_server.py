@@ -149,6 +149,8 @@ async def api_client_info(request: Request):
     if is_trial:
         clash_owner = await find_trial_clash(str(user_id), client_ip, fingerprint)
         if clash_owner:
+            # Cabut trial bandel sebelum tolak akses
+            await revoke_trial_access(str(user_id), "Multi-account terdeteksi (IP/fingerprint duplikat)")
             # Tolak akses Mini App: multi-account terdeteksi
             raise HTTPException(
                 status_code=403,

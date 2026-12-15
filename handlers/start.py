@@ -153,7 +153,7 @@ async def cmd_help(message: Message):
 
         builder = InlineKeyboardBuilder()
         if not is_vip:
-            builder.button(text="🔓 Minta Izin Akses", callback_data="req_access")
+            builder.button(text="💎 Coba Trial / Beli VIP", callback_data="menu_premium")
         builder.button(text="🔙 Kembali ke Menu Utama", callback_data="menu_utama")
 
         await message.answer(teks, parse_mode="HTML", reply_markup=builder.as_markup())
@@ -242,8 +242,8 @@ async def callback_gender(callback: CallbackQuery):
 
         if not is_vip:
             builder = InlineKeyboardBuilder()
-            builder.button(text="🔓 Minta Izin Akses", callback_data="req_access")
-            teks = f"✅ Mantap! Data lu udah disimpen.\n\nTapi untuk masuk, lu harus minta izin Admin dulu."
+            builder.button(text="💎 Coba Trial / Beli VIP", callback_data="menu_premium")
+            teks = f"✅ Mantap! Data lu udah disimpen.\n\nTapi untuk masuk, lu harus pilih paket dulu (Trial gratis atau beli VIP)."
             await callback.message.edit_text(teks, reply_markup=builder.as_markup())
             return
 
@@ -384,7 +384,7 @@ async def callback_menu_help(callback: CallbackQuery):
             "<code>/start</code> — Buka menu utama\n<code>/gym</code> — Langsung ke menu program gym\n<code>/stats</code> — Lihat statistik lu\n<code>/myprogress</code> — Progres sepanjang masa\n<code>/reminder</code> — Pengingat harian\n<code>/cancel</code> — Batalin input yang lagi jalan"
         )
         builder = InlineKeyboardBuilder()
-        if not is_vip: builder.button(text="🔓 Minta Izin Akses", callback_data="req_access")
+        if not is_vip: builder.button(text="💎 Coba Trial / Beli VIP", callback_data="menu_premium")
         builder.button(text="🔙 Kembali ke Menu Utama", callback_data="menu_utama")
         try: await callback.message.edit_text(teks, parse_mode="HTML", reply_markup=builder.as_markup())
         except Exception: await callback.message.answer(teks, parse_mode="HTML", reply_markup=builder.as_markup())

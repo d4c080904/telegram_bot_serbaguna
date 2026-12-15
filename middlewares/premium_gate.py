@@ -30,7 +30,6 @@ class PremiumGateMiddleware(BaseMiddleware):
                 is_exempt = True
         elif isinstance(event, CallbackQuery):
             # Exempt: bantuan, SEMUA callback pembayaran & trial
-            # req_access (minta izin admin) DIHAPUS dari exemption: user baru harus pakai Trial di bot
             exempt_callbacks = {
                 'menu_help',                         # bantuan
                 'pkg_trial', 'pkg_vip14', 'pkg_vip30',  # pilih paket baru
@@ -50,9 +49,9 @@ class PremiumGateMiddleware(BaseMiddleware):
                     reason = row['banned_reason'] or "Pelanggaran sistem"
                     if isinstance(event, Message):
                         builder = InlineKeyboardBuilder()
-                        builder.button(text="🔓 Minta Izin Akses Lagi", callback_data="req_access")
+                        builder.button(text="💎 Coba Trial / Beli VIP", callback_data="menu_premium")
                         await event.answer(
-                            f"🚫 <b>AKSES LU DICABUT</b>\n\nAlasan: <i>{reason}</i>\n\nKetik /start atau klik tombol di bawah untuk mengajukan akses kembali.",
+                            f"🚫 <b>AKSES LU DICABUT</b>\n\nAlasan: <i>{reason}</i>\n\nKlik tombol di bawah untuk coba Trial gratis atau beli VIP.",
                             parse_mode="HTML", reply_markup=builder.as_markup()
                         )
                     elif isinstance(event, CallbackQuery):
@@ -63,7 +62,7 @@ class PremiumGateMiddleware(BaseMiddleware):
             # Fail-closed: jika error database, anggap akses tidak valid
             if isinstance(event, Message):
                 builder = InlineKeyboardBuilder()
-                builder.button(text="🔓 Minta Izin Akses Lagi", callback_data="req_access")
+                builder.button(text="💎 Coba Trial / Beli VIP", callback_data="menu_premium")
                 await event.answer(
                     "🚫 <b>AKSES DITOLAK</b>\n\nKesalahan sistem, silakan coba lagi nanti.",
                     parse_mode="HTML", reply_markup=builder.as_markup()
@@ -78,10 +77,10 @@ class PremiumGateMiddleware(BaseMiddleware):
             logger.info(f"⛔ User {user_id} ditolak (Bukan VIP).")
             if isinstance(event, Message):
                 builder = InlineKeyboardBuilder()
-                builder.button(text="🔓 Minta Izin Akses", callback_data="req_access")
+                builder.button(text="💎 Coba Trial / Beli VIP", callback_data="menu_premium")
                 await event.answer(
                     "🔒 <b>AKSES TERBATAS</b>\n\n"
-                    "Bot ini eksklusif. Silakan minta izin akses ke Admin untuk bisa menggunakan bot ini.",
+                    "Bot ini eksklusif. Pilih paket Trial gratis atau beli VIP untuk akses penuh.",
                     reply_markup=builder.as_markup(),
                     parse_mode="HTML"
                 )

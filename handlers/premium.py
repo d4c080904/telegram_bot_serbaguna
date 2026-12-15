@@ -159,8 +159,7 @@ async def callback_check_status(callback: CallbackQuery):
         trx_id = callback.data.replace("check_status_", "")
         user_id = str(callback.from_user.id)
 
-        from database.queries import cek_status_vip
-        is_premium, expired_at = await cek_status_vip(user_id)
+        is_premium, expired_at = await get_user_premium_status(user_id)
 
         if is_premium:
             await callback.message.edit_text(
