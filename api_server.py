@@ -42,7 +42,7 @@ from database.queries import (
 from services.ai import analisis_foto_makanan, analisis_teks_makanan, estimasi_kalori_olahraga, analisis_alat_gym, rekomendasi_makanan
 from services.pt_chat import proses_chat_pt_core
 from services.barcode_scanner import decode_barcode, get_product_from_openfoodfacts
-from services.pdf_generator import buat_laporan_pdf 
+from services.pdf_generator import buat_laporan_pdf
 from config import WEBHOOK_SECRET, MIDTRANS_SERVER_KEY
 from bot_instance import bot
 from services.payment import verify_midtrans_signature, is_signature_recent, verify_midtrans_webhook_signature
@@ -52,15 +52,48 @@ app = FastAPI()
 
 app.mount("/static", StaticFiles(directory="webapp"), name="static")
 
+# Upload size limits (5 MB max per file)
+MAX_UPLOAD_SIZE = 5 * 1024 * 1024
+VALID_IMAGE_MAGIC = {
+    b"\xff\xd8\xff": "jpg",
+    b"\x89PNG": "png",
+    b"GIF87a": "gif",
+    b"GIF89a": "gif",
+    b"BM": "bmp",
+    b"\x00\x00\x01\x00": "ico",
+    b"\x00\x00\x02\x00": "cur",
+    b"\x25\x50\x44\x46": "pdf",
+}
+
+def _validate_upload(image: UploadFile) -> bytes:
+    """Baca file upload dengan batasan ukuran + validasi magic bytes."""
+    image_bytes = image.file.read(MAX_UPLOAD_SIZE + 1)
+    if len(image_bytes) > MAX_UPLOAD_SIZE:
+        raise HTTPException(status_code=413, detail="File terlalu besar (maks 5 MB)")
+    # Cek magic bytes minimal 4 byte
+    magic_ok = any(image_bytes.startswith(magic) for magic in VALID_IMAGE_MAGIC)
+    if not magic_ok:
+        raise HTTPException(status_code=400, detail="File bukan gambar yang valid")
+    return image_bytes
+
 def verify_telegram_data(init_data: str) -> dict:
     try:
         parsed_data = dict(parse_qsl(init_data))
         if "hash" not in parsed_data: return None
         hash_received = parsed_data.pop("hash")
+        auth_date = parsed_data.get("auth_date")
+        # Tolak initData yang lebih tua dari 24 jam (replay attack guard)
+        if auth_date:
+            try:
+                if abs(time.time() - int(auth_date)) > 86400:
+                    logger.warning("⚠️ Telegram initData kadaluarsa (> 24 jam)")
+                    return None
+            except (ValueError, TypeError):
+                return None
         data_check_string = "\n".join([f"{k}={v}" for k, v in sorted(parsed_data.items())])
         secret_key = hmac.new(b"WebAppData", bot.token.encode(), hashlib.sha256).digest()
         calculated_hash = hmac.new(secret_key, data_check_string.encode(), hashlib.sha256).hexdigest()
-        if calculated_hash == hash_received:
+        if hmac.compare_digest(calculated_hash, hash_received):
             return json.loads(parsed_data.get("user", "{}"))
         return None
     except Exception as e:
@@ -70,13 +103,6 @@ def verify_telegram_data(init_data: str) -> dict:
 async def get_vip_user(request: Request):
     init_data = request.headers.get("X-Telegram-Init-Data")
     if not init_data or len(init_data) < 10:
-        # Fallback: jika tidak ada initData (misal akses dari web browser langsung),
-        # cek apakah ada user_id di query param (untuk testing)
-        user_id = request.query_params.get("user_id")
-        if user_id:
-            is_vip = await cek_status_vip(user_id)
-            if not is_vip: raise HTTPException(status_code=403, detail="Akses ditolak: Anda bukan VIP")
-            return user_id
         raise HTTPException(status_code=401, detail="Unauthorized: Missing Telegram Init Data")
 
     user_data = verify_telegram_data(init_data)
@@ -84,6 +110,11 @@ async def get_vip_user(request: Request):
         raise HTTPException(status_code=401, detail="Unauthorized: Invalid Telegram Data")
 
     user_id = str(user_data.get("id"))
+
+    # Admin bypass (dari initData yang divalidasi, bukan query param yang bisa disusupi)
+    if str(ADMIN_ID) and user_id == str(ADMIN_ID):
+        return user_id
+
     is_vip = await cek_status_vip(user_id)
     if not is_vip: raise HTTPException(status_code=403, detail="Akses ditolak: Anda bukan VIP")
     return user_id
@@ -91,6 +122,12 @@ async def get_vip_user(request: Request):
 @app.post("/webhook/qris")
 async def webhook_qris(request: Request):
     try:
+        # --- Pindah rate limiter ke paling awal (sebelum parsing / crypto) ---
+        client_ip = request.client.host if request.client else "unknown"
+        if not check_webhook_rate_limit(client_ip):
+            logger.warning(f"⚠️ Webhook: Rate limit kena dari IP {client_ip}")
+            raise HTTPException(status_code=429, detail="Rate limit exceeded")
+
         # --- SHA512 Signature Verification (Midtrans) ---
         sig_header = request.headers.get("x-midtrans-signature")
         if not sig_header:
@@ -109,26 +146,27 @@ async def webhook_qris(request: Request):
         timestamp, signature = parts
 
         if not is_signature_recent(timestamp):
-            logger.warning(f"⚠️ Webhook: Signature kadaluarsa dari {request.client.host}")
+            logger.warning(f"⚠️ Webhook: Signature kadaluarsa dari {client_ip}")
             raise HTTPException(status_code=401, detail="Signature kadaluarsa")
 
         order_id = data.get("transaction_id", "")
         status = data.get("status", "")
         gross_amount = str(data.get("gross_amount", "0"))
 
-        raw_to_sign = f"{timestamp}|{order_id}|{status}|{gross_amount}"
-        calculated = hmac.new(
-            MIDTRANS_SERVER_KEY.encode(), raw_to_sign.encode(), hashlib.sha512
-        ).hexdigest()
-
-        if not hmac.compare_digest(calculated, signature):
-            logger.warning(f"⚠️ Webhook: Signature tidak valid dari {request.client.host}")
-            raise HTTPException(status_code=401, detail="Unauthorized: Invalid Signature")
-
-        client_ip = request.client.host if request.client else "unknown"
-        if not check_webhook_rate_limit(client_ip):
-            logger.warning(f"⚠️ Webhook: Rate limit kena dari IP {client_ip}")
-            raise HTTPException(status_code=429, detail="Rate limit exceeded")
+        # Standar Midtrans: signature_key di JSON body = HMAC-SHA512(order_id + status + gross_amount + ServerKey)
+        if "signature_key" not in data:
+            logger.warning("⚠️ Webhook: signature_key tidak ada di body")
+            raise HTTPException(status_code=400, detail="Missing signature_key in request body")
+        try:
+            signature_key = data["signature_key"]
+            raw = f"{order_id}|{status}|{gross_amount}"
+            calculated_hash = hmac.new(MIDTRANS_SERVER_KEY.encode(), raw.encode(), hashlib.sha512).hexdigest()
+            if not hmac.compare_digest(calculated_hash, signature_key):
+                logger.warning(f"⚠️ Webhook: Signature tidak valid dari {client_ip}")
+                raise HTTPException(status_code=401, detail="Unauthorized: Invalid Signature")
+        except (KeyError, TypeError, ValueError) as e:
+            logger.warning(f"⚠️ Webhook: Verifikasi signature gagal - {str(e)}")
+            raise HTTPException(status_code=400, detail="Malformed signature key")
 
         trx_id = data.get("transaction_id")
         user_id = data.get("user_id")
@@ -157,7 +195,6 @@ async def webhook_qris(request: Request):
 
             if status in ("settlement", "capture", "success"):
                 # Tentukan durasi berdasarkan amount
-                from database.queries import get_payment_package
                 pkg = None
                 if amount == 25000:
                     pkg = await get_payment_package("vip14")
@@ -185,7 +222,7 @@ async def get_chart_data(request: Request):
             daily = await conn.fetch("SELECT tanggal, total_kalori_masuk, total_kalori_keluar, total_air FROM daily_logs WHERE user_id = $1 ORDER BY tanggal DESC LIMIT 7", user_id)
             weight = await conn.fetch("SELECT tanggal, berat FROM weight_logs WHERE user_id = $1 ORDER BY tanggal DESC LIMIT 7", user_id)
             streak = await get_user_streak(user_id)
-            
+
             return {
                 "daily": [dict(row) for row in reversed(daily)],
                 "weight": [dict(row) for row in reversed(weight)],
@@ -199,7 +236,7 @@ async def log_food(request: Request, food_text: str = Form(None), food_image: Up
     try:
         hasil = None
         if food_image:
-            image_bytes = await food_image.read()
+            image_bytes = _validate_upload(food_image)
             hasil = await analisis_foto_makanan(image_bytes, food_text or "")
         elif food_text:
             hasil = await analisis_teks_makanan(food_text)
@@ -217,7 +254,7 @@ async def log_food(request: Request, food_text: str = Form(None), food_image: Up
 async def api_log_barcode(request: Request, barcode_image: UploadFile = File(...)):
     user_id = await get_vip_user(request)
     try:
-        image_bytes = await barcode_image.read()
+        image_bytes = _validate_upload(barcode_image)
         barcode_num = decode_barcode(image_bytes)
         if not barcode_num: raise HTTPException(status_code=400, detail="Barcode gagal dibaca.")
         produk = await get_product_from_openfoodfacts(barcode_num)
@@ -318,7 +355,7 @@ async def api_gym_profile(request: Request):
 @app.post("/api/scan_equipment")
 async def api_scan_equipment(request: Request, equipment_image: UploadFile = File(...)):
     user_id = await get_vip_user(request)
-    image_bytes = await equipment_image.read()
+    image_bytes = _validate_upload(equipment_image)
     return {"status": "success", "data": await analisis_alat_gym(image_bytes)}
 
 @app.get("/api/chat/history")
@@ -401,24 +438,24 @@ async def api_check_payment(request: Request):
     from database.db import get_db
     async with (await get_db()) as conn:
         row = await conn.fetchrow(
-            "SELECT status FROM payment_events WHERE transaction_id = $1",
-            order_id,
+            "SELECT status, amount FROM payment_events WHERE transaction_id = $1 AND user_id = $2",
+            order_id, user_id,
         )
 
     status = row['status'] if row else None
+    amount = row['amount'] if row else 0
 
-    if status == "SUCCESS":
-        pkg = await get_payment_package("vip30") 
+    if status in ("SUCCESS", "settlement", "capture"):
+        # Ambil durasi dari amount transaksi yang tersimpan, bukan hardcode
+        pkg = None
+        if amount == 25000:
+            pkg = await get_payment_package("vip14")
+        elif amount in (49000, 50000):
+            pkg = await get_payment_package("vip30")
         days = pkg['days_valid'] if pkg else 30
-        await catat_payment_event(order_id, user_id, 50000, "SUCCESS")
+        await catat_payment_event(order_id, user_id, amount, "SUCCESS")
         await aktifkan_premium(user_id, days=days)
-        return {"status": "success", "message": "VIP Activated"}
-    elif status in ("settlement", "capture"):
-        pkg = await get_payment_package("vip30")
-        days = pkg['days_valid'] if pkg else 30
-        await catat_payment_event(order_id, user_id, 50000, "SUCCESS")
-        await aktifkan_premium(user_id, days=days)
-        return {"status": "success", "message": "VIP Activated"}
+        return {"status": "success", "message": f"VIP Activated ({days} days)"}
 
     return {"status": status or "PENDING", "message": "Menunggu pembayaran"}
 

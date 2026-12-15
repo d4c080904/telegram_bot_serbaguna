@@ -13,15 +13,16 @@ class PremiumGateMiddleware(BaseMiddleware):
         user_id = str(event.from_user.id).strip()
         admin_id = str(ADMIN_ID).strip()
 
-        # CCTV 1: Deteksi pesan masuk
+        # CCTV 1: Deteksi pesan masuk (masking isi pesan agar tidak dicatat plaintext di log)
         text_or_data = event.text if isinstance(event, Message) else event.data
-        logger.info(f"🕵️ Middleware nangkep pesan dari {user_id}: {text_or_data}")
+        preview = text_or_data[:80] + "..." if text_or_data and len(text_or_data) > 80 else text_or_data
+        logger.info(f"🕵️ Middleware nangkep pesan dari {user_id}: {preview}")
 
         # 1. ADMIN BEBAS AKSES
         if user_id == admin_id:
             await update_last_active(user_id)
             return await handler(event, data)
-            
+
         # 2. DEFINE EXEMPTIONS
         is_exempt = False
         if isinstance(event, Message):
@@ -31,7 +32,7 @@ class PremiumGateMiddleware(BaseMiddleware):
             if event.data in ['req_access', 'menu_help']:
                 is_exempt = True
 
-        # 3. CEK BANNED (HARD BLOCK) - Dibungkus try/except biar gak crash
+        # 3. CEK BANNED (FAIL-CLOSED) - Jika DB error, block request dan log error
         try:
             async with await get_db() as conn:
                 row = await conn.fetchrow("SELECT is_banned, banned_reason FROM users WHERE user_id = $1", user_id)
@@ -49,6 +50,17 @@ class PremiumGateMiddleware(BaseMiddleware):
                     return
         except Exception as e:
             logger.error(f"❌ ERROR DATABASE DI MIDDLEWARE (Banned Check): {e}")
+            # Fail-closed: jika error database, anggap akses tidak valid
+            if isinstance(event, Message):
+                builder = InlineKeyboardBuilder()
+                builder.button(text="🔓 Minta Izin Akses Lagi", callback_data="req_access")
+                await event.answer(
+                    "🚫 <b>AKSES DITOLAK</b>\n\nKesalahan sistem, silakan coba lagi nanti.",
+                    parse_mode="HTML", reply_markup=builder.as_markup()
+                )
+            elif isinstance(event, CallbackQuery):
+                await event.answer("Akses diblok oleh sistem. Coba lagi nanti.", show_alert=True)
+            return
 
         # 4. CEK STATUS VIP
         is_vip = await cek_status_vip(user_id)
@@ -59,7 +71,7 @@ class PremiumGateMiddleware(BaseMiddleware):
                 builder.button(text="🔓 Minta Izin Akses", callback_data="req_access")
                 await event.answer(
                     "🔒 <b>AKSES TERBATAS</b>\n\n"
-                    "Bot ini eksklusif. Silakan minta izin akses ke Admin untuk bisa menggunakan bot ini.", 
+                    "Bot ini eksklusif. Silakan minta izin akses ke Admin untuk bisa menggunakan bot ini.",
                     reply_markup=builder.as_markup(),
                     parse_mode="HTML"
                 )
