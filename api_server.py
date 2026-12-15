@@ -43,7 +43,7 @@ from services.ai import analisis_foto_makanan, analisis_teks_makanan, estimasi_k
 from services.pt_chat import proses_chat_pt_core
 from services.barcode_scanner import decode_barcode, get_product_from_openfoodfacts
 from services.pdf_generator import buat_laporan_pdf
-from config import WEBHOOK_SECRET, MIDTRANS_SERVER_KEY
+from config import WEBHOOK_SECRET, MIDTRANS_SERVER_KEY, ADMIN_ID
 from bot_instance import bot
 from services.payment import verify_midtrans_signature, is_signature_recent, verify_midtrans_webhook_signature
 
