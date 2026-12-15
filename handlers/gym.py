@@ -199,17 +199,22 @@ async def proses_gym_wizard(message: Message, wizard: dict):
         if target not in ('bulking', 'cutting', 'recomp', 'strength') or level not in ('beginner', 'intermediate', 'advanced'):
             await message.reply("❌ Pilihan target atau level salah. Cek lagi formatnya.")
             return
-        # Alat dibolehkan bebas (user bisa ngetik campuran, misal "dumbbell barbell")
-            
-        # Validasi alat (bisa bebas, tapi ambil bagian pertama)
-        valid_alat = ['gym_full', 'home_dumbbell', 'home_barbell', 'bodyweight']
-        if alat not in valid_alat:
-            # coba ambil kata pertama dari input
-            first_alg = alat.split()[0]
-            if first_alg not in valid_alat:
-                await message.reply("❌ Alat tidak valid. Pilih dari: gym_full, home_dumbbell, home_barbell, bodyweight")
-                return
-            alat = first_alg
+        # Alat bebas teks: user boleh ngetik apa aja (dumbell, dumbbell barbell, alat rumah, dll)
+        # Normalisasi ringan: kalau kosong pakai default, selain itu simpan apa adanya
+        if not alat:
+            alat = 'gym_full'
+        # Petakan sebutan awam ke kode internal kalau cocok, selain itu biarkan bebas
+        alat_lower = alat.lower().replace('-', '_').replace(' ', '_')
+        peta_alat = {
+            'gym_full': 'gym_full', 'gym': 'gym_full', 'full_gym': 'gym_full',
+            'dumbbell': 'home_dumbbell', 'dumbell': 'home_dumbbell', 'dumbble': 'home_dumbbell',
+            'home_dumbbell': 'home_dumbbell', 'dumbbell_barbell': 'home_dumbbell',
+            'barbell': 'home_barbell', 'home_barbell': 'home_barbell',
+            'bodyweight': 'bodyweight', 'body_weight': 'bodyweight',
+        }
+        alat = peta_alat.get(alat_lower, alat)
+
+        data_pro = {'mode': 'pro', 'target': target, 'level': level, 'pengalaman': pengalaman, 'frekuensi': frekuensi, 'alat': alat}
         await save_gym_profile(user_id, data_pro)
         await clear_gym_wizard(user_id)
         
