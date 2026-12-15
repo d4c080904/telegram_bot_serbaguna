@@ -411,7 +411,6 @@ async def callback_pkg_trial(callback: CallbackQuery):
         # Cek klaim trial di tabel trial_claims (anti-bandel multi-account)
         # IP/fingerprint tidak tersedia di Telegram polling, cuma lewat Mini App (HTTP).
         # Di sini cuma cek user_id-nya sudah pernah klaim apa belum.
-        from database.queries import has_already_claimed_trial
         # IP tidak diketahui di sini, cek pakai user_id saja di trial_claims
         async with await get_db() as conn:
             row = await conn.fetchrow("SELECT id FROM trial_claims WHERE user_id = $1", str(user_id))

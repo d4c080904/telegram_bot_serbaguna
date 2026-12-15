@@ -664,7 +664,7 @@ async def admin_list_users(filter_type, offset=0, limit=5):
 async def admin_kick_user(user_id, reason="Melanggar aturan / Tidak bayar"):
     try:
         async with await get_db() as conn:
-            await conn.execute('''UPDATE users SET is_banned = TRUE, premium_until = CURRENT_TIMESTAMP, banned_at = CURRENT_TIMESTAMP, banned_reason = $1 WHERE user_id = $2''', reason, str(user_id))
+            await conn.execute('''UPDATE users SET premium_until = CURRENT_TIMESTAMP, package_type = NULL WHERE user_id = $2''', reason, str(user_id))
             return True
     except Exception as e: logger.error(f"admin_kick_user error: {e}"); return False
 
