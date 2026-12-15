@@ -85,9 +85,10 @@ async def tampil_profil_gym(chat_id, user_id, message_id=None, bot=None):
         f"📈 BMI: <b>{bmi or 'N/A'}</b> ({kategori})\n"
     )
     
-    if profil.get('mode') == 'pro':
+    if profil.get('mode') == 'pro' or profil.get('target_weight'):
         teks += (
-            f"\n🎯 Target: <b>{profil.get('target') or 'N/A'}</b>\n"
+            f"\n🎯 Target Paket: <b>{profil.get('target') or 'N/A'}</b>\n"
+            f"⚖️ Target BB: <b>{profil.get('target_weight') or 'Belum diatur'} kg</b>\n"
             f"🎓 Level: <b>{profil.get('level') or 'N/A'}</b>\n"
             f"⏳ Pengalaman: <b>{profil.get('pengalaman') or 'N/A'}</b> tahun\n"
             f"📅 Frekuensi: <b>{profil.get('frekuensi') or 'N/A'}</b>x/minggu\n"

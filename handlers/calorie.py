@@ -13,7 +13,7 @@ from database.queries import (
 )
 from utils.helpers import hitung_bmr_tdee
 from services.meal_tracker import proses_foto_makanan_core
-from services.adaptive_tdee import hitung_adaptive_tdee
+from services.adaptive_tdee import hitung_adaptive_tdee, kalori_untuk_target_bb
 from services.ai import estimasi_kalori_olahraga
 
 logger = logging.getLogger(__name__)
@@ -42,6 +42,12 @@ async def tampil_dashboard_kalori(chat_id, user_id, message_id=None, bot=None):
     target = profil['target'] or 'recomp'
     batas_kalori_statis = hitung_bmr_tdee(profil['umur'], profil['berat'], profil['tinggi'], profil['jenis_kelamin'] or 'L', target, profil['frekuensi'] or 3)
     batas_kalori, alasan_tdee = await hitung_adaptive_tdee(user_id, batas_kalori_statis, target, profil['berat'])
+
+    # Sesuaikan kalori ke target BB kalau user sudah atur target berat badan
+    info_target_bb = None
+    if profil.get('target_weight'):
+        batas_kalori, info_target_bb = kalori_untuk_target_bb(batas_kalori, profil['berat'], profil['target_weight'])
+
     batas_gula = 25 if target == 'cutting' else 50
     
     masuk_kalori, masuk_gula = await get_total_makro_hari_ini(user_id)
@@ -65,11 +71,21 @@ async def tampil_dashboard_kalori(chat_id, user_id, message_id=None, bot=None):
     if "Stagnan" in alasan_tdee or "naikkan" in alasan_tdee or "kurangi" in alasan_tdee:
         info_tdee = f"📉 <i>Auto-Adjust: {alasan_tdee}</i>\n"
 
+    info_target = ""
+    if info_target_bb:
+        if info_target_bb['arah'] == 'tercapai':
+            info_target = f"🎯 <b>Target BB: {info_target_bb['target_weight']} kg</b> ✅ Udah tercapai!\n"
+        elif info_target_bb['arah'] == 'turun':
+            info_target = f"🎯 <b>Target BB: {info_target_bb['target_weight']} kg</b> (lagi {info_target_bb['selisih_kg']} kg lagi turun) 🔥\n"
+        else:
+            info_target = f"🎯 <b>Target BB: {info_target_bb['target_weight']} kg</b> (lagi {abs(info_target_bb['selisih_kg'])} kg lagi naik) 💪\n"
+
     teks = (
         "🍎 <b>FOOD & SUGAR TRACKER</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
         f"📅 <b>{waktu_str}</b>\n"
-        f"{info_tdee}\n"
+        f"{info_tdee}"
+        f"{info_target}\n"
         f"<b>KALORI</b>\n"
         f"🎯 Batas: {batas_kalori} kcal\n"
         f"🍽️ Masuk: {masuk_kalori} kcal\n"

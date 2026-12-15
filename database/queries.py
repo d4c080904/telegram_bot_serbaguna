@@ -73,14 +73,48 @@ async def get_gym_profile(user_id):
         async with await get_db() as conn:
             row_gym = await conn.fetchrow('''SELECT target, level, pengalaman, frekuensi, alat, mode FROM gym_profile WHERE user_id = $1''', str(user_id))
             row_user = await conn.fetchrow("SELECT nama, umur, berat, tinggi, jenis_kelamin FROM user_profiles WHERE user_id = $1", str(user_id))
+            row_target = await conn.fetchrow("SELECT target_weight FROM users WHERE user_id = $1", str(user_id))
             if not row_user: return None
-            profil = {'nama': row_user['nama'], 'umur': row_user['umur'], 'berat': row_user['berat'], 'tinggi': row_user['tinggi'], 'jenis_kelamin': row_user['jenis_kelamin']}
+            profil = {'nama': row_user['nama'], 'umur': row_user['umur'], 'berat': row_user['berat'], 'tinggi': row_user['tinggi'], 'jenis_kelamin': row_user['jenis_kelamin'], 'target_weight': row_target['target_weight'] if row_target else None}
             if row_gym:
                 profil.update({'target': row_gym['target'], 'level': row_gym['level'], 'pengalaman': row_gym['pengalaman'], 'frekuensi': row_gym['frekuensi'], 'alat': row_gym['alat'], 'mode': row_gym['mode'] or 'noob'})
             else:
                 profil.update({'target': None, 'level': None, 'pengalaman': None, 'frekuensi': None, 'alat': None, 'mode': 'noob'})
             return profil
     except Exception as e: logger.error(f"get_gym_profile error: {e}"); return None
+
+
+async def get_target_weight(user_id: str):
+    """Ambil target berat badan user (dalam kg, boleh NULL kalau belum diatur)."""
+    try:
+        async with await get_db() as conn:
+            row = await conn.fetchrow("SELECT target_weight FROM users WHERE user_id = $1", str(user_id))
+            return row['target_weight'] if row else None
+    except Exception as e:
+        logger.error(f"get_target_weight error: {e}")
+        return None
+
+
+async def set_target_weight(user_id: str, berat_target: float):
+    """Set target berat badan user (kg)."""
+    try:
+        async with await get_db() as conn:
+            await conn.execute("UPDATE users SET target_weight = $1 WHERE user_id = $2", float(berat_target), str(user_id))
+            return True
+    except Exception as e:
+        logger.error(f"set_target_weight error: {e}")
+        return False
+
+
+async def clear_target_weight(user_id: str):
+    """Hapus target berat badan user (set NULL)."""
+    try:
+        async with await get_db() as conn:
+            await conn.execute("UPDATE users SET target_weight = NULL WHERE user_id = $1", str(user_id))
+            return True
+    except Exception as e:
+        logger.error(f"clear_target_weight error: {e}")
+        return False
 
 async def save_gym_profile(user_id, data):
     try:

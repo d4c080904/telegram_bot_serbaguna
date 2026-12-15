@@ -81,6 +81,9 @@ async def setup_db():
         # Package type untuk membedakan Trial vs VIP
         await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS package_type VARCHAR(20) DEFAULT NULL")
 
+        # Target berat badan user (untuk auto kalkulasi kalori ke target BB)
+        await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS target_weight REAL")
+
         # Anti-Bandel: tabel klaim trial permanen (1x per IP/fingerprint)
         await conn.execute('''CREATE TABLE IF NOT EXISTS trial_claims (
             id SERIAL PRIMARY KEY,

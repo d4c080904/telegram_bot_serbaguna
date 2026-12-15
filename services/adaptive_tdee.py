@@ -3,6 +3,60 @@ from database.queries import get_berat_14_hari_terakhir
 
 logger = logging.getLogger(__name__)
 
+# 1 kg lemak badan ≈ 7700 kkal. Laju aman 0.25-0.5 kg/minggu.
+KKAL_PER_KG = 7700
+
+def target_bb_info(berat_sekarang, target_weight):
+    """
+    Informasi selisih berat ke target BB.
+    Return None kalau belum ada target atau berat target tidak valid.
+    Selalu dict: {'selisih_kg': ..., 'arah': 'turun'|'naik'|'tercapai', 'target_weight': ...}
+    """
+    try:
+        if berat_sekarang is None or target_weight is None:
+            return None
+        b = float(berat_sekarang)
+        t = float(target_weight)
+        if b <= 0 or t <= 0:
+            return None
+        selisih = b - t  # positif = harus turun
+        if abs(selisih) < 0.05:
+            arah = 'tercapai'
+        elif selisih > 0:
+            arah = 'turun'
+        else:
+            arah = 'naik'
+        return {'selisih_kg': round(selisih, 1), 'arah': arah, 'target_weight': t}
+    except Exception:
+        return None
+
+
+def kalori_untuk_target_bb(base_tdee, berat_sekarang, target_weight, bmr=None):
+    """
+    Sesuaikan batas kalori harian berdasarkan jarak ke target BB.
+    - Kelebihan BB: defisit bertahap (maks 500 kkal, tidak di bawah BMR kalau diketahui).
+    - Kurang BB: surplus bertahap (maks 300 kkal).
+    - Sudah di target/tanpa target: kembalikan base_tdee apa adanya.
+    """
+    try:
+        info = target_bb_info(berat_sekarang, target_weight)
+        if not info or info['arah'] == 'tercapai':
+            return int(base_tdee), info
+        jarak = abs(info['selisih_kg'])
+        if info['arah'] == 'turun':
+            # Defisit proporsion: dekat target lebih pelan, jauh lebih serius (maks 500)
+            defisit = min(500, max(150, int(jarak * 50)))
+            baru = int(base_tdee) - defisit
+            if bmr:
+                baru = max(baru, int(bmr))
+            return baru, info
+        else:
+            surplus = min(300, max(100, int(jarak * 30)))
+            return int(base_tdee) + surplus, info
+    except Exception as e:
+        logger.error(f"kalori_untuk_target_bb error: {e}")
+        return int(base_tdee), None
+
 async def hitung_adaptive_tdee(user_id, base_bmr_tdee, target_mode, berat_sekarang):
     """
     Menghitung target kalori dinamis berdasarkan tren berat badan 14 hari terakhir.
