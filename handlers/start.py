@@ -397,22 +397,37 @@ async def callback_menu_help(callback: CallbackQuery):
 
 @router.callback_query(F.data == "pkg_trial")
 async def callback_pkg_trial(callback: CallbackQuery):
-    """User pilih Trial 1 Hari Gratis - Auto activate"""
+    """User pilih Trial 1 Hari Gratis - Auto activate (anti-bandel: 1x per user)"""
     try:
         await callback.answer()
         user_id = str(callback.from_user.id)
 
-        # Cek apakah user sudah pernah trial
+        # Cek apakah user sudah pernah trial (1x per akun Telegram)
         existing_pkg = await get_user_package_type(user_id)
         if existing_pkg == 'trial':
             await callback.answer("❌ Lu udah pernah pakai Trial gratis sebelumnya!", show_alert=True)
             return
+
+        # Cek klaim trial di tabel trial_claims (anti-bandel multi-account)
+        # IP/fingerprint tidak tersedia di Telegram polling, cuma lewat Mini App (HTTP).
+        # Di sini cuma cek user_id-nya sudah pernah klaim apa belum.
+        from database.queries import has_already_claimed_trial
+        # IP tidak diketahui di sini, cek pakai user_id saja di trial_claims
+        async with await get_db() as conn:
+            row = await conn.fetchrow("SELECT id FROM trial_claims WHERE user_id = $1", str(user_id))
+            if row:
+                await callback.answer("❌ Lu udah pernah klaim Trial gratis!", show_alert=True)
+                return
 
         # Aktifkan trial
         success = await activate_trial(user_id)
         if not success:
             await callback.answer("❌ Gagal mengaktifkan trial. Coba lagi nanti.", show_alert=True)
             return
+
+        # Catat klaim Trial untuk anti-bandel (IP/fingerprint diisi saat buka Mini App)
+        from database.queries import record_trial_claim
+        await record_trial_claim(user_id, ip=None, fingerprint=None)
 
         # Langsung minta onboarding jika belum punya profil
         user = await get_user_profile(user_id)

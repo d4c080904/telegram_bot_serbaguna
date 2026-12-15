@@ -81,4 +81,23 @@ async def setup_db():
         # Package type untuk membedakan Trial vs VIP
         await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS package_type VARCHAR(20) DEFAULT NULL")
 
+        # Anti-Bandel: tabel klaim trial permanen (1x per IP/fingerprint)
+        await conn.execute('''CREATE TABLE IF NOT EXISTS trial_claims (
+            id SERIAL PRIMARY KEY,
+            user_id VARCHAR(255) UNIQUE NOT NULL,
+            ip_address VARCHAR(45),
+            fingerprint VARCHAR(255),
+            claimed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )''')
+        # Tabel lama (jika terlanjur dibuat dengan NOT NULL) -> longgarkan
+        await conn.execute("ALTER TABLE trial_claims ALTER COLUMN ip_address DROP NOT NULL")
+        await conn.execute("CREATE INDEX IF NOT EXISTS idx_trial_claims_ip ON trial_claims(ip_address)")
+        await conn.execute("CREATE INDEX IF NOT EXISTS idx_trial_claims_user ON trial_claims(user_id)")
+
+        # Anti-Bandel: tracking IP & fingerprint untuk deteksi multi-account
+        await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS trial_ip VARCHAR(45)")
+        await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS trial_fingerprint VARCHAR(255)")
+        await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS last_ip VARCHAR(45)")
+        await conn.execute("CREATE INDEX IF NOT EXISTS idx_users_trial_ip ON users(trial_ip) WHERE trial_ip IS NOT NULL")
+
         logger.info("✅ Semua tabel PostgreSQL siap")

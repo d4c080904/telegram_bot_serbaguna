@@ -37,7 +37,9 @@ from database.queries import (
     get_user_profile, get_gym_profile, update_profile_web, save_gym_profile,
     ambil_chat_history, simpan_chat_message, hapus_chat_history,
     get_user_streak, update_streak,
-    get_payment_package, list_payment_packages
+    get_payment_package, list_payment_packages,
+    update_last_ip, record_trial_claim, set_user_trial_ip,
+    find_trial_clash, revoke_trial_access, get_user_package_type
 )
 from services.ai import analisis_foto_makanan, analisis_teks_makanan, estimasi_kalori_olahraga, analisis_alat_gym, rekomendasi_makanan
 from services.pt_chat import proses_chat_pt_core
@@ -118,6 +120,47 @@ async def get_vip_user(request: Request):
     is_vip = await cek_status_vip(user_id)
     if not is_vip: raise HTTPException(status_code=403, detail="Akses ditolak: Anda bukan VIP")
     return user_id
+
+
+# ==========================================
+# --- ANTI-BANDEL: CAPTURE IP + FINGERPRINT ---
+# ==========================================
+@app.post("/api/user/client-info")
+async def api_client_info(request: Request):
+    """
+    Mini App panggil ini saat pertama kali dibuka:
+    - Simpan IP + fingerprint device untuk anti-bandel
+    - Tolak jika IP/fingerprint sudah pernah klaim Trial oleh user lain
+    """
+    user_id = await get_vip_user(request)
+    data = await request.json()
+    fingerprint = data.get("fingerprint")
+
+    # IP asli klien dari header Cloudflare (fallback socket IP)
+    client_ip = request.headers.get("cf-connecting-ip") or (request.client.host if request.client else None)
+    if not client_ip:
+        raise HTTPException(status_code=400, detail="IP tidak terdeteksi")
+
+    async with await get_db() as conn:
+        row = await conn.fetchrow("SELECT package_type FROM users WHERE user_id = $1", str(user_id))
+        is_trial = row and row['package_type'] == 'trial'
+
+    # Jika user adalah Trial, cek apakah IP/fingerprint sudah dimiliki trial LAIN
+    if is_trial:
+        clash_owner = await find_trial_clash(str(user_id), client_ip, fingerprint)
+        if clash_owner:
+            # Tolak akses Mini App: multi-account terdeteksi
+            raise HTTPException(
+                status_code=403,
+                detail="IP/fingerprint sudah digunakan user lain (multi-account terdeteksi)"
+            )
+
+    await update_last_ip(str(user_id), client_ip)
+    if is_trial:
+        await record_trial_claim(str(user_id), client_ip, fingerprint)
+        await set_user_trial_ip(str(user_id), client_ip, fingerprint)
+
+    return {"status": "ok"}
 
 @app.post("/webhook/qris")
 async def webhook_qris(request: Request):

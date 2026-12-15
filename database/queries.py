@@ -525,6 +525,101 @@ async def get_user_package_type(user_id):
             return row['package_type'] if row else None
     except Exception as e: logger.error(f"get_user_package_type error: {e}"); return None
 
+# ==========================================
+# --- ANTI-BANDEL (MULTI-ACCOUNT) DETECTION ---
+# ==========================================
+async def has_user_claimed_trial(user_id: str) -> bool:
+    """User ini sudah pernah klaim Trial (cek permanen di trial_claims)."""
+    try:
+        async with await get_db() as conn:
+            row = await conn.fetchrow("SELECT id FROM trial_claims WHERE user_id = $1", str(user_id))
+            return row is not None
+    except Exception as e:
+        logger.error(f"has_user_claimed_trial error: {e}")
+        return False
+
+
+async def find_trial_clash(user_id: str, ip: str = None, fingerprint: str = None):
+    """
+    Cari klaim Trial MILIK USER LAIN dengan IP/fingerprint yang sama.
+    Return user_id pemilik klaim pertama, atau None kalau aman.
+    """
+    try:
+        async with await get_db() as conn:
+            if ip:
+                row = await conn.fetchrow('''
+                    SELECT user_id, ip_address FROM trial_claims
+                    WHERE ip_address = $1 AND user_id != $2
+                    ORDER BY claimed_at ASC LIMIT 1
+                ''', ip, str(user_id))
+                if row:
+                    return row['user_id']
+            if fingerprint:
+                row = await conn.fetchrow('''
+                    SELECT user_id FROM trial_claims
+                    WHERE fingerprint = $1 AND user_id != $2
+                    ORDER BY claimed_at ASC LIMIT 1
+                ''', fingerprint, str(user_id))
+                if row:
+                    return row['user_id']
+            return None
+    except Exception as e:
+        logger.error(f"find_trial_clash error: {e}")
+        return None
+
+
+async def record_trial_claim(user_id: str, ip: str = None, fingerprint: str = None):
+    """Catat/upgrade klaim Trial. user_id unik: 1 akun = 1 klaim permanen.
+    IP boleh NULL saat klaim dari bot; di-upgrade saat buka Mini App."""
+    try:
+        async with await get_db() as conn:
+            await conn.execute('''INSERT INTO trial_claims (user_id, ip_address, fingerprint)
+                                 VALUES ($1, $2, $3)
+                                 ON CONFLICT (user_id) DO UPDATE SET
+                                     ip_address = COALESCE(EXCLUDED.ip_address, trial_claims.ip_address),
+                                     fingerprint = COALESCE(EXCLUDED.fingerprint, trial_claims.fingerprint)''',
+                               str(user_id), ip, fingerprint)
+            return True
+    except Exception as e:
+        logger.error(f"record_trial_claim error: {e}")
+        return False
+
+
+async def revoke_trial_access(user_id: str, reason: str):
+    """Cabut trial yang terdeteksi multi-account (bandel). Periode trial-nya diakhiri sekarang."""
+    try:
+        async with await get_db() as conn:
+            updated = await conn.execute('''
+                UPDATE users SET premium_until = CURRENT_TIMESTAMP, package_type = NULL,
+                       is_banned = TRUE, banned_at = CURRENT_TIMESTAMP, banned_reason = $1
+                WHERE user_id = $2 AND package_type = 'trial'
+            ''', reason, str(user_id))
+            return "UPDATE 1" in updated
+    except Exception as e:
+        logger.error(f"revoke_trial_access error: {e}")
+        return False
+
+
+async def set_user_trial_ip(user_id: str, ip: str, fingerprint: str = None):
+    """Simpan IP & fingerprint user saat mengaktifkan Trial."""
+    try:
+        async with await get_db() as conn:
+            await conn.execute('''UPDATE users SET trial_ip = $1, trial_fingerprint = $2 WHERE user_id = $3''', ip, fingerprint, str(user_id))
+            return True
+    except Exception as e:
+        logger.error(f"set_user_trial_ip error: {e}")
+        return False
+
+
+async def update_last_ip(user_id: str, ip: str):
+    """Update last known IP user (untuk audit)."""
+    try:
+        async with await get_db() as conn:
+            await conn.execute("UPDATE users SET last_ip = $1 WHERE user_id = $2", ip, str(user_id))
+            return True
+    except Exception:
+        return False
+
 async def reject_user_access(user_id):
     try:
         async with await get_db() as conn:

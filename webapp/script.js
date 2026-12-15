@@ -482,11 +482,37 @@ async function clearChat() {
     await fetch('/api/chat/clear', { method: 'DELETE', headers }); loadChatHistory();
 }
 
+// ===== CAPTURE IP + FINGERPRINT PADA FIRST OPEN =====
+const capture_ip_fingerprint = async () => {
+    try {
+        // Generate or get existing fingerprint
+        let fp = localStorage.getItem('gymmate_fingerprint');
+        if (!fp) {
+            fp = 'fp_' + Math.random().toString(36).substr(2, 9) + '_' + Date.now();
+            localStorage.setItem('gymmate_fingerprint', fp);
+        }
+
+        await fetch('/api/user/client-info', {
+            method: 'POST',
+            headers: { ...headers, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ fingerprint: fp })
+        });
+    } catch (err) {
+        console.error('IP/Fingerprint capture failed:', err);
+    }
+}
+// Panggil setelah loadProfile
+async function initApp() {
+    await loadProfile();
+    await refreshData();
+    await capture_ip_fingerprint();
+}
+
 if (!initData) {
     document.getElementById('loading-screen').style.display = 'none';
     alert("Buka lewat Telegram ya bro!");
 } else {
-    loadProfile(); refreshData();
+    initApp();
     document.getElementById('loading-screen').style.display = 'none';
     document.getElementById('app-container').style.display = 'block';
 }

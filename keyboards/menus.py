@@ -15,7 +15,12 @@ def buat_menu_utama(user_id: str, webapp_url: str, is_vip: bool = False):
     # Tombol Premium dihapus dari sini.
     if is_vip:
         builder.button(text="📈 Web Dashboard (VIP)", web_app=WebAppInfo(url=webapp_url))
-        
+
+    # Tambahkan tombol Admin Dashboard jika user adalah Admin
+    from config import ADMIN_ID
+    if str(user_id) == str(ADMIN_ID):
+        builder.button(text="🔐 Admin Panel", callback_data="admin_dash")
+
     builder.button(text="📊 Statistik", callback_data="menu_stats")
     builder.button(text="❓ Bantuan", callback_data="menu_help")
     builder.adjust(2)
