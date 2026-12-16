@@ -160,7 +160,7 @@ async def handler_gym(message: Message):
                     presence_penalty=0.5
                 )
                 hasil = response.choices[0].message.content.strip()
-                if hasil: break
+                if hasil.strip(): break
             except Exception as e:
                 logger.warning(f"Model {model_name} gagal (gym log): {e}")
                 continue
