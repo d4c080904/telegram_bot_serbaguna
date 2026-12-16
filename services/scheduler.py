@@ -2,26 +2,47 @@ import logging
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from database.db import get_db
-from database.queries import get_users_for_reminder, set_user_premium, auto_clean_expired_trials
+from database.queries import get_users_for_custom_reminder, set_user_premium, auto_clean_expired_trials, get_user_reminder_times, save_wizard_state
 from bot_instance import bot
+from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 logger = logging.getLogger(__name__)
 scheduler = AsyncIOScheduler(timezone="Asia/Jakarta")
 
 async def send_reminder(context="malam"):
     logger.info(f"⏰ Menjalankan pengingat: {context}...")
-    users = await get_users_for_reminder()
+    # Ambil semua user aktif dengan waktu kustom mereka
+    users = await get_users_for_custom_reminder()
 
     for user_id in users:
         try:
+            # Ambil waktu kustom user ini
+            user_times = await get_user_reminder_times(user_id)
+            waktu_pagi = user_times['pagi']
+            waktu_siang = user_times['siang']
+            waktu_malam = user_times['malam']
+
             if context == "pagi":
+                waktu = waktu_pagi
                 teks = "🌅 <b>SELAMAT PAGI!</b>\n\nJangan lupa sarapan bro. Yuk foto makanan lu sekarang biar api (streak) 🔥 lu tetep nyala!"
             elif context == "siang":
+                waktu = waktu_siang
                 teks = "☀️ <b>WAKTUNYA MAKAN SIANG!</b>\n\nUdah makan siang belum? Jangan lupa dicatat ya biar kalori harian lu seimbang."
             else:
+                waktu = waktu_malam
                 teks = "🌙 <b>PENGINGAT MALAM</b>\n\nBro, ini pengingat terakhir hari ini. Jangan sampe lu lupa catat makanan lu ya, biar api (streak) 🔥 lu gak padam besok!"
 
-            await bot.send_message(chat_id=user_id, text=teks, parse_mode="HTML")
+            # Buat tombol ganti waktu
+            builder = InlineKeyboardBuilder()
+            builder.button(text=f"🕰️ Ganti Waktu ({context})", callback_data=f"set_reminder_{context}")
+            builder.adjust(1)
+
+            await bot.send_message(
+                chat_id=user_id,
+                text=teks,
+                parse_mode="HTML",
+                reply_markup=builder.as_markup()
+            )
         except Exception as e:
             logger.error(f"Gagal kirim reminder ke {user_id}: {e}")
 

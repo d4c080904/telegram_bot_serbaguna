@@ -21,6 +21,9 @@ def buat_menu_utama(user_id: str, webapp_url: str, is_vip: bool = False):
     if str(user_id) == str(ADMIN_ID):
         builder.button(text="🔐 Admin Panel", callback_data="admin_dash")
 
+    # Tambahkan tombol Pengingat Custom
+    builder.button(text="🕰️ Pengingat Custom", callback_data="menu_custom_reminder")
+
     builder.button(text="📊 Statistik", callback_data="menu_stats")
     builder.button(text="❓ Bantuan", callback_data="menu_help")
     builder.adjust(2)

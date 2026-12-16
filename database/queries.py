@@ -775,6 +775,54 @@ async def toggle_reminder(user_id):
             return new_status
     except Exception as e: logger.error(f"toggle_reminder error: {e}"); return False
 
+async def set_user_reminder_times(user_id, waktu_pagi=None, waktu_siang=None, waktu_malam=None):
+    """Set waktu kustom reminder per user (format HH:MM)"""
+    try:
+        async with await get_db() as conn:
+            updates = []
+            params = []
+            if waktu_pagi is not None:
+                updates.append("reminder_time_pagi = $" + str(len(params) + 1))
+                params.append(waktu_pagi)
+            if waktu_siang is not None:
+                updates.append("reminder_time_siang = $" + str(len(params) + 1))
+                params.append(waktu_siang)
+            if waktu_malam is not None:
+                updates.append("reminder_time_malam = $" + str(len(params) + 1))
+                params.append(waktu_malam)
+            if not updates:
+                return False
+            params.append(str(user_id))
+            query = f"UPDATE users SET {', '.join(updates)} WHERE user_id = $" + str(len(params))
+            await conn.execute(query, *params)
+            return True
+    except Exception as e: logger.error(f"set_user_reminder_times error: {e}"); return False
+
+async def get_user_reminder_times(user_id):
+    """Ambil waktu kustom reminder user"""
+    try:
+        async with await get_db() as conn:
+            row = await conn.fetchrow("SELECT reminder_time_pagi, reminder_time_siang, reminder_time_malam FROM users WHERE user_id = $1", str(user_id))
+            if not row: return None
+            return {
+                'pagi': row['reminder_time_pagi'] or '08:00',
+                'siang': row['reminder_time_siang'] or '13:00',
+                'malam': row['reminder_time_malam'] or '20:00'
+            }
+    except Exception as e: logger.error(f"get_user_reminder_times error: {e}"); return None
+
+async def get_users_for_custom_reminder():
+    """Ambil semua user yang reminder aktif, dengan waktu kustom mereka"""
+    try:
+        async with await get_db() as conn:
+            rows = await conn.fetch('''
+                SELECT u.user_id, u.reminder_time_pagi, u.reminder_time_siang, u.reminder_time_malam
+                FROM users u
+                WHERE u.reminder_enabled = TRUE AND u.is_banned = FALSE AND u.premium_until > CURRENT_TIMESTAMP
+            ''')
+            return [dict(row) for row in rows]
+    except Exception as e: logger.error(f"get_users_for_custom_reminder error: {e}"); return []
+
 
 # ==========================================
 # --- AUTO CLEANUP TRIAL EXPIRED ---

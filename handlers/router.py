@@ -36,6 +36,13 @@ async def respon_pesan(message: Message):
             await proses_gym_wizard(message, wizard)
             return
 
+        # 3B. CEK CUSTOM REMINDER WIZARD
+        custom_reminder = await get_wizard_state(user_id, "custom_reminder")
+        if custom_reminder:
+            from handlers.start import proses_custom_reminder_wizard
+            await proses_custom_reminder_wizard(message, custom_reminder)
+            return
+
         # 4. CEK MODE CHAT PT AI
         if await is_chat_mode(user_id):
             await proses_chat_pt(message)
