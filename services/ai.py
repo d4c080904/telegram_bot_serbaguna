@@ -60,17 +60,29 @@ async def analisis_gym_pro(data):
     bmi = hitung_bmi(data.get('berat'), data.get('tinggi')); kategori = kategori_bmi(bmi)
     gender_label = "Laki-laki" if data.get('jenis_kelamin') == 'L' else "Perempuan"
     alat_label = {'gym_full': 'Gym lengkap', 'home_dumbbell': 'Rumahan + dumbbell', 'home_barbell': 'Rumahan + barbell', 'bodyweight': 'Bodyweight only'}.get(data.get('alat'), data.get('alat', 'N/A'))
-    system_prompt = "Kamu adalah personal trainer elite. Klien kamu sudah pengalaman, jawab detail teknis advanced. WAJIB pakai bahasa Indonesia gaul (bukan Melayu). JANGAN pakai markdown. JANGAN mengulang kata yang sama berkali-kali. Berhenti jika sudah selesai."
-    user_prompt = f"Data Pro: {data.get('umur')}th, {data.get('berat')}kg, {data.get('tinggi')}cm, {gender_label}, BMI: {bmi} ({kategori}), Target: {data.get('target')}, Level: {data.get('level')}, Pengalaman: {data.get('pengalaman')}th, Frekuensi: {data.get('frekuensi')}x/mgg, Alat: {alat_label}. Kasih analisis advanced: 1. Analisis komposisi. 2. Split program. 3. Kalori & makro. 4. Saran periodization. 5. Weak point. 6. Suplemen. Max 700 kata."
+    system_prompt = (
+        "Kamu adalah personal trainer elite yang ramah dan dekat sama klien. "
+        "Klien kamu sudah berpengalaman, jadi jawabnya detail tapi tetep santai, pake bahasa Indonesia gaul (gw/lu) bukan bahasa resmi atau laporan kantor. "
+        "Jangan kaku, jangan kayak makalah, tulis kayak obrolan PT ama klien langsung. "
+        "WAJIB pakai bahasa Indonesia (bukan Melayu). JANGAN pakai markdown (bintang, garis bawah, backtick, dll). "
+        "JANGAN mengulang kata yang sama berkali-kali. Berhenti jika sudah selesai."
+    )
+    user_prompt = (
+        f"Data Pro: {data.get('umur')}th, {data.get('berat')}kg, {data.get('tinggi')}cm, {gender_label}, "
+        f"BMI: {bmi} ({kategori}), Target: {data.get('target')}, Level: {data.get('level')}, "
+        f"Pengalaman: {data.get('pengalaman')}th, Frekuensi: {data.get('frekuensi')}x/minggu, Alat: {alat_label}. "
+        f"Kasih analisis advanced: 1. Analisis komposisi. 2. Split program. 3. Kalori & makro. "
+        f"4. Saran periodization. 5. Weak point. 6. Suplemen. Maksimal 700 kata, tulis santai tapi teknis."
+    )
     model_prioritas = MODEL_GROQ_LIST if MODEL_GROQ_LIST else ["openai/gpt-oss-20b"]
     for model_name in model_prioritas:
         try:
             response = await groq_client.chat.completions.create(
-                messages=[{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}], 
+                messages=[{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
                 model=model_name, temperature=0.5, max_tokens=2000, frequency_penalty=0.5, presence_penalty=0.5
             )
             hasil = response.choices[0].message.content.strip()
-            if hasil: return hasil
+            if hasil.strip(): return hasil
         except Exception as e: logger.warning(f"Gagal (gym pro) {model_name}: {e}"); continue
     return None
 
