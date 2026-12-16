@@ -77,9 +77,9 @@ async def setup_db():
         await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS current_streak INTEGER DEFAULT 0")
         await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS last_streak_date DATE")
         await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS reminder_enabled BOOLEAN DEFAULT TRUE")
-await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS reminder_time_pagi VARCHAR(5) DEFAULT '08:00'")
-await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS reminder_time_siang VARCHAR(5) DEFAULT '13:00'")
-await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS reminder_time_malam VARCHAR(5) DEFAULT '20:00'")
+        await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS reminder_time_pagi VARCHAR(5) DEFAULT '08:00'")
+        await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS reminder_time_siang VARCHAR(5) DEFAULT '13:00'")
+        await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS reminder_time_malam VARCHAR(5) DEFAULT '20:00'")
 
         # Package type untuk membedakan Trial vs VIP
         await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS package_type VARCHAR(20) DEFAULT NULL")
