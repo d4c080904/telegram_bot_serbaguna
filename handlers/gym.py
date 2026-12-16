@@ -17,14 +17,14 @@ router = Router()
 
 async def tampil_menu_gym(chat_id, user_id, message_id=None, bot=None):
     profil = await get_gym_profile(user_id)
-    
+
     if profil:
         nama = profil.get('nama') or "Bro"
         data_text = f"{profil.get('umur') or '-'}th, {profil.get('berat') or '-'}kg, {profil.get('tinggi') or '-'}cm"
     else:
         nama = "Bro"
         data_text = "Belum diisi"
-        
+
     teks = (
         f"💪 <b>ASISTEN GYM PRIBADI</b>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n\n"
@@ -32,7 +32,7 @@ async def tampil_menu_gym(chat_id, user_id, message_id=None, bot=None):
         f"Data saat ini: {data_text}\n\n"
         "Pilih mode program latihan lu:"
     )
-    
+
     builder = InlineKeyboardBuilder()
     builder.button(text="🆕 Mode Baru Gym", callback_data="gym_noob_start")
     builder.button(text="💪 Mode Pro Gym", callback_data="gym_pro_start")
@@ -40,7 +40,7 @@ async def tampil_menu_gym(chat_id, user_id, message_id=None, bot=None):
     builder.button(text="📝 Log Latihan", callback_data="gym_log_info")
     builder.button(text="🔙 Kembali ke MENU UTAMA", callback_data="menu_utama") # <--- BALIK KE BERANDA
     builder.adjust(2, 2, 1)
-    
+
     try:
         if message_id:
             await bot.edit_message_text(teks, chat_id=chat_id, message_id=message_id, parse_mode="HTML", reply_markup=builder.as_markup())
@@ -60,7 +60,7 @@ async def callback_menu_gym_mode(callback: CallbackQuery, state: FSMContext):
 
 async def tampil_profil_gym(chat_id, user_id, message_id=None, bot=None):
     profil = await get_gym_profile(user_id)
-    
+
     if not profil:
         teks = "⚠️ <b>Lu belum punya profil Gym.</b>\n\nIsi profil dulu di menu awal ya."
         builder = InlineKeyboardBuilder()
@@ -70,11 +70,11 @@ async def tampil_profil_gym(chat_id, user_id, message_id=None, bot=None):
             else: await bot.send_message(chat_id, teks, parse_mode="HTML", reply_markup=builder.as_markup())
         except Exception: pass
         return
-        
+
     bmi = hitung_bmi(profil.get('berat'), profil.get('tinggi'))
     kategori = kategori_bmi(bmi)
     mode_label = "🆕 Baru Gym" if profil.get('mode') == 'noob' else "💪 Pro Gym"
-    
+
     teks = (
         f"📊 <b>PROFIL GYM LU</b>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n\n"
@@ -84,7 +84,7 @@ async def tampil_profil_gym(chat_id, user_id, message_id=None, bot=None):
         f"📏 Tinggi: <b>{profil.get('tinggi') or 'N/A'}</b> cm\n"
         f"📈 BMI: <b>{bmi or 'N/A'}</b> ({kategori})\n"
     )
-    
+
     if profil.get('mode') == 'pro' or profil.get('target_weight'):
         teks += (
             f"\n🎯 Target Paket: <b>{profil.get('target') or 'N/A'}</b>\n"
@@ -94,13 +94,13 @@ async def tampil_profil_gym(chat_id, user_id, message_id=None, bot=None):
             f"📅 Frekuensi: <b>{profil.get('frekuensi') or 'N/A'}</b>x/minggu\n"
             f"🏋️ Alat: <b>{profil.get('alat') or 'N/A'}</b>\n"
         )
-        
+
     builder = InlineKeyboardBuilder()
     builder.button(text="🔄 Daftar Ulang", callback_data=f"gym_{profil.get('mode')}_start")
     builder.button(text="📝 Log Latihan", callback_data="gym_log_info")
     builder.button(text="🔙 Menu Gym", callback_data="menu_gym_mode")
     builder.adjust(2, 1)
-    
+
     try:
         if message_id: await bot.edit_message_text(teks, chat_id=chat_id, message_id=message_id, parse_mode="HTML", reply_markup=builder.as_markup())
         else: await bot.send_message(chat_id, teks, parse_mode="HTML", reply_markup=builder.as_markup())
@@ -111,22 +111,22 @@ async def handler_gym(message: Message):
     try:
         user_id = str(message.from_user.id)
         teks_perintah = message.text.replace("/gym", "").strip()
-        
+
         if not teks_perintah:
             await tampil_menu_gym(message.chat.id, user_id, bot=message.bot)
             return
-            
+
         profil = await get_gym_profile(user_id)
         if not profil:
             await message.reply("⚠️ Lu belum punya profil Gym nih.\n\nBikin dulu dengan ketik /gym (tanpa teks).", parse_mode="HTML")
             return
-            
+
         async with await get_db() as conn:
             await conn.execute("INSERT INTO gym_logs (user_id, log_teks) VALUES ($1, $2)", user_id, teks_perintah)
-        
+
         await message.bot.send_chat_action(message.chat.id, 'typing')
         pesan_tunggu = await message.reply("⏳ <i>PT AI lu lagi evaluasi...</i>", parse_mode="HTML")
-        
+
         mode = profil.get('mode')
         if mode == 'noob':
             system_prompt = (
@@ -144,7 +144,7 @@ async def handler_gym(message: Message):
                 f"Evaluasi laporan dia dengan detail teknis. "
                 f"JANGAN pakai markdown (** atau * atau `). Tulis teks polos aja."
             )
-            
+
         hasil = None
         for model_name in MODEL_GROQ_LIST:
             try:
@@ -164,13 +164,13 @@ async def handler_gym(message: Message):
             except Exception as e:
                 logger.warning(f"Model {model_name} gagal (gym log): {e}")
                 continue
-                
-        if hasil:
+
+        if hasil and hasil.strip():
             try: await pesan_tunggu.edit_text(hasil)
             except Exception: await pesan_tunggu.edit_text(strip_markdown(hasil))
         else:
             await pesan_tunggu.edit_text("❌ AI lagi error nih bro. Coba lagi bentar ya.")
-            
+
     except Exception as e:
         logger.error(f"[gym] error: {e}")
         try: await message.reply("❌ Ada error di fitur gym. Coba lagi nanti.")
@@ -180,7 +180,7 @@ async def proses_gym_wizard(message: Message, wizard: dict):
     user_id = str(message.from_user.id)
     teks = message.text.strip()
     mode = (wizard.get('data') or {}).get('mode')
-    
+
     if mode == 'pro':
         parts = [p.strip().lower() for p in teks.split('|')]
         if len(parts) != 5:
@@ -195,7 +195,7 @@ async def proses_gym_wizard(message: Message, wizard: dict):
         except ValueError:
             await message.reply("❌ Ada format yang salah. Coba lagi.")
             return
-            
+
         if target not in ('bulking', 'cutting', 'recomp', 'strength') or level not in ('beginner', 'intermediate', 'advanced'):
             await message.reply("❌ Pilihan target atau level salah. Cek lagi formatnya.")
             return
@@ -218,19 +218,19 @@ async def proses_gym_wizard(message: Message, wizard: dict):
         data_pro = {'mode': 'pro', 'target': target, 'level': level, 'pengalaman': pengalaman, 'frekuensi': frekuensi, 'alat': alat}
         await save_gym_profile(user_id, data_pro)
         await clear_gym_wizard(user_id)
-        
+
         profil = await get_gym_profile(user_id)
         if not profil:
             await message.reply("❌ Gagal ambil data profil.")
             return
-            
+
         await message.reply("✅ Data program Pro disimpan!\n\n⏳ <i>AI lagi nyiapin analisis advanced...</i>", parse_mode="HTML")
         await message.bot.send_chat_action(message.chat.id, 'typing')
-        
+
         data_pro.update({'umur': profil.get('umur'), 'berat': profil.get('berat'), 'tinggi': profil.get('tinggi'), 'jenis_kelamin': profil.get('jenis_kelamin')})
         hasil = await analisis_gym_pro(data_pro)
-        
-        if hasil:
+
+        if hasil and hasil.strip():
             # Split long messages to avoid Telegram 4096 char limit
             if len(hasil) > 4096:
                 chunks = [hasil[i:i+4096] for i in range(0, len(hasil), 4096)]
@@ -242,7 +242,7 @@ async def proses_gym_wizard(message: Message, wizard: dict):
                 except Exception: await message.answer(strip_markdown(hasil))
         else:
             await message.answer("❌ AI-nya lagi error. Coba lagi nanti ya.")
-            
+
         builder = InlineKeyboardBuilder()
         builder.button(text="📝 Log Latihan", callback_data="gym_log_info")
         builder.button(text="📊 Profil Saya", callback_data="gym_view_profile")
@@ -264,32 +264,32 @@ async def callback_gym_noob_start(callback: CallbackQuery):
     try:
         user_id = str(callback.from_user.id)
         await callback.answer("⏳ Nyiapin panduan...")
-        
+
         profil = await get_gym_profile(user_id)
         if not profil:
             await callback.message.answer("⚠️ Lu belum isi profil di awal. Ketik /start dulu ya.")
             return
-            
+
         await save_gym_profile(user_id, {'mode': 'noob', 'target': 'recomp'})
-        
+
         await callback.message.edit_text("⏳ <i>AI lagi nyiapin panduan buat lu...</i>", parse_mode="HTML")
         await callback.bot.send_chat_action(callback.message.chat.id, 'typing')
-        
+
         hasil = await analisis_gym_noob(profil.get('umur'), profil.get('berat'), profil.get('tinggi'))
-        
-        if hasil:
+
+        if hasil and hasil.strip():
             try: await callback.message.answer(hasil, parse_mode="HTML")
             except Exception: await callback.message.answer(strip_markdown(hasil))
         else:
             await callback.message.answer("❌ AI error. Coba lagi.")
-            
+
         builder = InlineKeyboardBuilder()
         builder.button(text="📝 Log Latihan", callback_data="gym_log_info")
         builder.button(text="📊 Profil Saya", callback_data="gym_view_profile")
         builder.button(text="🔙 Menu Gym", callback_data="menu_gym_mode")
         builder.adjust(2, 1)
         await callback.message.answer("👇 Selanjutnya lu bisa:", reply_markup=builder.as_markup())
-        
+
     except Exception as e: logger.error(f"[gym_noob] error: {e}")
 
 @router.callback_query(F.data == "gym_pro_start")
