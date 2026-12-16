@@ -172,7 +172,27 @@ async def handler_gym(message: Message):
             try: await pesan_tunggu.edit_text(hasil)
             except Exception: await pesan_tunggu.edit_text(strip_markdown(hasil))
         else:
-            await pesan_tunggu.edit_text("❌ Semua model AI lagi lemot/kosong. Coba lagi bentar ya.")
+            # Fallback: coba prompt lebih simple kalau semua model balikin kosong
+            logger.warning("Semua model Groq balikin konten kosong untuk /gym log, coba prompt fallback")
+            try:
+                response = await groq_client.chat.completions.create(
+                    messages=[
+                        {"role": "system", "content": "Kamu adalah personal trainer. Evaluasi laporan latihan user dengan bahasa Indonesia gaul. Tulis teks polos tanpa markdown."},
+                        {"role": "user", "content": f"Laporan latihan: {teks_perintah}"}
+                    ],
+                    model="openai/gpt-oss-20b",
+                    temperature=0.7,
+                    max_tokens=1024
+                )
+                fallback = response.choices[0].message.content.strip()
+                if fallback and fallback.strip():
+                    try: await pesan_tunggu.edit_text(fallback)
+                    except Exception: await pesan_tunggu.edit_text(strip_markdown(fallback))
+                else:
+                    await pesan_tunggu.edit_text("❌ Semua model AI lagi lemot/kosong. Coba lagi bentar ya.")
+            except Exception as e:
+                logger.error(f"Fallback model gagal: {e}")
+                await pesan_tunggu.edit_text("❌ Semua model AI lagi lemot/kosong. Coba lagi bentar ya.")
 
     except Exception as e:
         logger.error(f"[gym] error: {e}")
