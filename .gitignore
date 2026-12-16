@@ -47,3 +47,4 @@ Thumbs.db
 # 7. TOOLS & EXECUTABLES
 # ==========================================
 ngrok.exe
+cloudflared
