@@ -1,62 +1,47 @@
 #!/usr/bin/env python3
 """
-Test script untuk Midtrans Webhook Signature SHA512
-Digunakan untuk testing webhook tanpa perlu bayar beneran.
-
-Cara pakai:
-1. Pastikan .env sudah benar (MIDTRANS_SERVER_KEY)
-2. Jalankan: python test_payment.py
+Test script untuk Midtrans Webhook SHA512
+Rumus RESMI: SHA512(order_id + status_code + gross_amount + ServerKey)
 """
 
 import hashlib
-import hmac
-import json
 import time
 import asyncio
 import sys
 import os
 
-# Add project root to path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from config import MIDTRANS_SERVER_KEY
 
-def generate_midtrans_signature(order_id: str, status: str, gross_amount: str) -> str:
-    """
-    Generate signature untuk Midtrans webhook (format lama - tanpa timestamp).
-    Rumus: SHA512(order_id + status + gross_amount + ServerKey)
-    """
-    raw = f"{order_id}{status}{gross_amount}{MIDTRANS_SERVER_KEY}"
+
+def generate_midtrans_signature(order_id: str, status_code: str, gross_amount: str) -> str:
+    """Rumus RESMI Midtrans: SHA512 plain concatenation."""
+    raw = f"{order_id}{status_code}{gross_amount}{MIDTRANS_SERVER_KEY}"
     return hashlib.sha512(raw.encode()).hexdigest()
 
-def generate_midtrans_webhook_signature(timestamp: str, order_id: str, status: str, gross_amount: str) -> str:
-    """
-    Generate signature untuk Midtrans webhook (format baru - dengan timestamp).
-    Rumus: HMAC-SHA512(ServerKey, timestamp|order_id|status|gross_amount)
-    """
-    raw = f"{timestamp}|{order_id}|{status}|{gross_amount}"
-    calculated_hash = hmac.new(
-        MIDTRANS_SERVER_KEY.encode(), raw.encode(), hashlib.sha512
-    ).hexdigest()
-    return calculated_hash
 
-def create_test_webhook_payload(order_id: str, status: str = "settlement", gross_amount: str = "25000") -> dict:
-    """Buat payload webhook Midtrans untuk testing"""
+def create_test_webhook_payload(
+    order_id: str,
+    transaction_status: str = "settlement",
+    status_code: str = "200",
+    gross_amount: str = "25000.00",
+) -> dict:
+    """Payload webhook Midtrans (tanpa user_id, tanpa header signature)."""
     return {
-        "transaction_id": order_id,
         "order_id": order_id,
-        "status": status,
+        "transaction_id": f"midtrans-uuid-{order_id}",
+        "status_code": status_code,
         "gross_amount": gross_amount,
+        "transaction_status": transaction_status,
         "payment_type": "qris",
         "transaction_time": time.strftime("%Y-%m-%d %H:%M:%S"),
-        "transaction_status": status,
         "fraud_status": "accept",
         "currency": "IDR",
-        "user_id": "123456789",  # dummy user_id
     }
 
+
 async def test_webhook_locally():
-    """Test webhook secara lokal dengan FastAPI TestClient"""
     print("\n" + "=" * 60)
     print("TEST WEBHOOK LOKAL (FastAPI TestClient)")
     print("=" * 60)
@@ -67,96 +52,51 @@ async def test_webhook_locally():
 
         client = TestClient(app, raise_server_exceptions=False)
 
-        order_id = "TEST" + str(int(time.time()))[-6:]
-        status = "settlement"
-        gross_amount = "25000"
-        timestamp = str(int(time.time()))
-        # Generate signature sesuai standar Midtrans (dengan timestamp di header)
-        raw = f"{timestamp}|{order_id}|{status}|{gross_amount}"
-        calculated_hash = hmac.new(MIDTRANS_SERVER_KEY.encode(), raw.encode(), hashlib.sha512).hexdigest()
-        signature = f"{timestamp}|{calculated_hash}"
+        order_id = input("Masukkan order_id yang sudah ada di payment_events (PENDING): ").strip()
+        if not order_id:
+            print("❌ order_id wajib diisi.")
+            return
 
-        payload = create_test_webhook_payload(order_id, status, gross_amount)
-        headers = {
-            "x-midtrans-signature": f"{timestamp}|{signature}",
-            "Content-Type": "application/json"
-        }
+        transaction_status = "settlement"
+        status_code = "200"
+        gross_amount = "25000.00"
 
-        print(f"\n📤 Mengirim request ke /webhook/qris...")
-        print(f"   Order ID: {order_id}")
-        print(f"   Timestamp: {timestamp}")
-        print(f"   Signature: {signature[:16]}...")
+        signature_key = generate_midtrans_signature(order_id, status_code, gross_amount)
 
-        response = client.post("/webhook/qris", json=payload, headers=headers)
+        payload = create_test_webhook_payload(order_id, transaction_status, status_code, gross_amount)
+        payload["signature_key"] = signature_key
+
+        print(f"\n📤 Mengirim ke /webhook/qris...")
+        print(f"   order_id: {order_id}")
+        print(f"   status_code: {status_code}")
+        print(f"   gross_amount: {gross_amount}")
+        print(f"   signature_key: {signature_key[:16]}...")
+
+        response = client.post("/webhook/qris", json=payload)
 
         print(f"\n📥 Response:")
         print(f"   Status Code: {response.status_code}")
-        if response.status_code != 200:
-            print(f"   Body (text): {response.text}")
-        else:
-            print(f"   Body: {response.json()}")
+        print(f"   Body: {response.text}")
 
-        if response.status_code == 200:
-            print("\n✅ Webhook test BERHASIL!")
+        if response.status_code == 200 and response.json().get("status") == "success":
+            print("\n✅ Webhook BERHASIL! Cek DB: SELECT status FROM payment_events WHERE transaction_id='...'")
         else:
-            print("\n❌ Webhook test GAGAL!")
+            print("\n❌ Webhook GAGAL / diabaikan. Cek log api_server.py.")
 
     except Exception as e:
         import traceback
-        print(f"\n❌ Error saat test webhook lokal: {e}")
+        print(f"\n❌ Error: {e}")
         traceback.print_exc()
 
-def verify_signature_manual():
-    """Manual verification helper untuk testing di Postman/curl"""
-    print("\n" + "=" * 60)
-    print("MANUAL VERIFICATION HELPER")
-    print("=" * 60)
-
-    print("""
-Untuk testing di Postman/curl, gunakan header berikut:
-
-Header: x-midtrans-signature
-Value: {timestamp}|{signature}
-
-Contoh payload JSON:
-{{
-    "transaction_id": "ORDER123",
-    "order_id": "ORDER123",
-    "status": "settlement",
-    "gross_amount": "25000",
-    "payment_type": "qris",
-    "transaction_time": "2026-12-11 10:30:00",
-    "transaction_status": "settlement",
-    "fraud_status": "accept",
-    "currency": "IDR",
-    "user_id": "123456789"
-}
-
-Rumus signature (HMAC-SHA512):
-signature = HMAC-SHA512(MIDTRANS_SERVER_KEY, f"{timestamp}|{order_id}|{status}|{gross_amount}")
-
-Server Key (Sandbox): {MIDTRANS_SERVER_KEY[:20]}...
-""")
 
 def main():
-    print("🚀 Mulai Test Payment Midtrans...")
+    print("🚀 Test Payment Midtrans (Rumus Resmi SHA512)")
+    print("\nContoh signature untuk order_id=TEST1234, status_code=200, gross_amount=25000.00:")
+    sig = generate_midtrans_signature("TEST1234", "200", "25000.00")
+    print(f"   {sig}")
 
-    # Test 1: Generate signatures
-    print("\n📝 Format Lama (SHA512):")
-    sig_old = generate_midtrans_signature("TEST1234", "settlement", "25000")
-    print(f"   Signature: {sig_old}")
+    asyncio.run(test_webhook_locally())
 
-    print("\n📝 Format Baru (HMAC-SHA512 dengan timestamp):")
-    timestamp = str(int(time.time()))
-    sig_new = generate_midtrans_webhook_signature(timestamp, "TEST1234", "settlement", "25000")
-    print(f"   Signature Header: {timestamp}|{sig_new[:16]}...")
-
-    # Test 2: Manual verification helper
-    verify_signature_manual()
-
-    print("\n" + "=" * 60)
-    print("SELESAI")
-    print("=" * 60)
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    main()

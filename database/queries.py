@@ -393,9 +393,17 @@ async def get_user_premium_status(user_id):
 async def catat_payment_event(transaction_id, user_id, amount, status):
     try:
         async with await get_db() as conn:
-            result = await conn.execute('''INSERT INTO payment_events (transaction_id, user_id, amount, status) VALUES ($1, $2, $3, $4) ON CONFLICT (transaction_id) DO NOTHING''', transaction_id, str(user_id), int(amount), status)
-            return "INSERT" in result
-    except Exception as e: logger.error(f"catat_payment_event error: {e}"); return False
+            await conn.execute(
+                '''INSERT INTO payment_events (transaction_id, user_id, amount, status)
+                   VALUES ($1, $2, $3, $4)
+                   ON CONFLICT (transaction_id)
+                   DO UPDATE SET status = EXCLUDED.status, amount = EXCLUDED.amount''',
+                transaction_id, str(user_id), int(amount), status
+            )
+            return True
+    except Exception as e:
+        logger.error(f"catat_payment_event error: {e}")
+        return False
 
 async def aktifkan_premium(user_id, days=30):
     try:

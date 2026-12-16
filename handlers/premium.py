@@ -6,7 +6,7 @@ from aiogram import Router, F
 from aiogram.types import CallbackQuery, BufferedInputFile
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from database.queries import get_user_premium_status, catat_payment_event, aktifkan_premium, list_payment_packages, get_payment_package
-from services.payment import create_qris_transaction, verify_midtrans_signature
+from services.payment import create_qris_transaction
 
 logger = logging.getLogger(__name__)
 router = Router()

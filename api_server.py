@@ -47,7 +47,6 @@ from services.barcode_scanner import decode_barcode, get_product_from_openfoodfa
 from services.pdf_generator import buat_laporan_pdf
 from config import WEBHOOK_SECRET, MIDTRANS_SERVER_KEY, ADMIN_ID
 from bot_instance import bot
-from services.payment import verify_midtrans_signature, is_signature_recent, verify_midtrans_webhook_signature
 
 logger = logging.getLogger(__name__)
 app = FastAPI()
@@ -167,17 +166,13 @@ async def api_client_info(request: Request):
 @app.post("/webhook/qris")
 async def webhook_qris(request: Request):
     try:
-        # --- Pindah rate limiter ke paling awal (sebelum parsing / crypto) ---
-        client_ip = request.client.host if request.client else "unknown"
+        # Rate limit di paling awal
+        client_ip = request.headers.get("cf-connecting-ip") or (
+            request.client.host if request.client else "unknown"
+        )
         if not check_webhook_rate_limit(client_ip):
             logger.warning(f"⚠️ Webhook: Rate limit kena dari IP {client_ip}")
             raise HTTPException(status_code=429, detail="Rate limit exceeded")
-
-        # --- SHA512 Signature Verification (Midtrans) ---
-        sig_header = request.headers.get("x-midtrans-signature")
-        if not sig_header:
-            logger.warning("⚠️ Webhook Midtrans: header x-midtrans-signature tidak ditemukan")
-            raise HTTPException(status_code=401, detail="Unauthorized: Missing Signature")
 
         raw_body = await request.body()
         try:
@@ -185,73 +180,61 @@ async def webhook_qris(request: Request):
         except json.JSONDecodeError:
             raise HTTPException(status_code=400, detail="Invalid JSON body")
 
-        parts = sig_header.split("|")
-        if len(parts) != 2:
-            raise HTTPException(status_code=400, detail="Malformed signature header")
-        timestamp, signature = parts
+        order_id = data.get("order_id", "")
+        status_code = data.get("status_code", "")
+        gross_amount = data.get("gross_amount", "")
+        signature_key = data.get("signature_key", "")
+        transaction_status = data.get("transaction_status", "")
 
-        if not is_signature_recent(timestamp):
-            logger.warning(f"⚠️ Webhook: Signature kadaluarsa dari {client_ip}")
-            raise HTTPException(status_code=401, detail="Signature kadaluarsa")
+        if not all([order_id, status_code, gross_amount, signature_key]):
+            logger.warning(f"⚠️ Webhook: Field wajib tidak lengkap dari {client_ip}: {list(data.keys())}")
+            raise HTTPException(status_code=400, detail="Missing required fields")
 
-        order_id = data.get("transaction_id", "")
-        status = data.get("status", "")
-        gross_amount = str(data.get("gross_amount", "0"))
+        # Rumus RESMI Midtrans: SHA512(order_id + status_code + gross_amount + ServerKey)
+        payload = f"{order_id}{status_code}{gross_amount}{MIDTRANS_SERVER_KEY}"
+        calculated = hashlib.sha512(payload.encode()).hexdigest()
 
-        # Standar Midtrans: signature_key di JSON body = HMAC-SHA512(order_id + status + gross_amount + ServerKey)
-        if "signature_key" not in data:
-            logger.warning("⚠️ Webhook: signature_key tidak ada di body")
-            raise HTTPException(status_code=400, detail="Missing signature_key in request body")
+        if not hmac.compare_digest(calculated, signature_key):
+            logger.warning(f"⚠️ Webhook: Signature tidak valid untuk order {order_id} dari {client_ip}")
+            raise HTTPException(status_code=401, detail="Invalid Signature")
+
+        # gross_amount Midtrans bisa "25000.00" → int(float(...))
         try:
-            signature_key = data["signature_key"]
-            raw = f"{order_id}|{status}|{gross_amount}"
-            calculated_hash = hmac.new(MIDTRANS_SERVER_KEY.encode(), raw.encode(), hashlib.sha512).hexdigest()
-            if not hmac.compare_digest(calculated_hash, signature_key):
-                logger.warning(f"⚠️ Webhook: Signature tidak valid dari {client_ip}")
-                raise HTTPException(status_code=401, detail="Unauthorized: Invalid Signature")
-        except (KeyError, TypeError, ValueError) as e:
-            logger.warning(f"⚠️ Webhook: Verifikasi signature gagal - {str(e)}")
-            raise HTTPException(status_code=400, detail="Malformed signature key")
-
-        trx_id = data.get("transaction_id")
-        user_id = data.get("user_id")
-        amount = data.get("gross_amount")
-
-        if not trx_id or not user_id:
-            raise HTTPException(status_code=400, detail="Missing transaction_id or user_id")
-
-        try:
-            amount = int(amount)
+            amount = int(float(gross_amount))
         except (ValueError, TypeError):
-            raise HTTPException(status_code=400, detail="Invalid amount")
+            raise HTTPException(status_code=400, detail="Invalid gross_amount")
 
+        # Lookup user_id dari payment_events (Midtrans tidak kirim user_id)
         async with await get_db() as conn:
-            existing_tx = await conn.fetchrow(
-                "SELECT 1 FROM payment_events WHERE transaction_id = $1",
-                str(trx_id)
+            tx = await conn.fetchrow(
+                "SELECT user_id, status FROM payment_events WHERE transaction_id = $1",
+                order_id
             )
-            if existing_tx:
-                logger.info(f"🔁 Webhook: Transaksi {trx_id} sudah diproses, mengabaikan")
-                return {"status": "ignored", "message": "Transaksi sudah diproses"}
+            if not tx:
+                logger.warning(f"⚠️ Webhook: Order {order_id} tidak ditemukan di payment_events")
+                raise HTTPException(status_code=404, detail="Order not found")
+            if tx["status"] == "SUCCESS":
+                logger.info(f"🔁 Webhook: Order {order_id} sudah SUCCESS, diabaikan")
+                return {"status": "ignored", "message": "Already processed"}
+            user_id = tx["user_id"]
 
-            catat_success = await catat_payment_event(trx_id, user_id, amount, status)
-            if not catat_success:
-                return {"status": "ignored", "message": "Gagal mencatat transaksi"}
+        if transaction_status in ("settlement", "capture"):
+            pkg = None
+            if amount == 25000:
+                pkg = await get_payment_package("vip14")
+            elif amount in (49000, 50000):
+                pkg = await get_payment_package("vip30")
+            days = pkg["days_valid"] if pkg else 30
 
-            if status in ("settlement", "capture", "success"):
-                # Tentukan durasi berdasarkan amount
-                pkg = None
-                if amount == 25000:
-                    pkg = await get_payment_package("vip14")
-                elif amount == 49000:
-                    pkg = await get_payment_package("vip30")
-                elif amount == 50000:
-                    pkg = await get_payment_package("vip30")  # legacy
-                days = pkg['days_valid'] if pkg else 30
-                await aktifkan_premium(user_id, days=days)
-                return {"status": "success", "message": f"VIP Activated ({days} days)"}
-            else:
-                return {"status": "ignored", "message": f"Status bukan success: {status}"}
+            await catat_payment_event(order_id, user_id, amount, "SUCCESS")
+            await aktifkan_premium(user_id, days=days)
+            logger.info(f"✅ VIP aktif {days} hari untuk user {user_id} (order {order_id}, amount {amount})")
+            return {"status": "success", "message": f"VIP Activated ({days} days)"}
+        else:
+            # pending/expire/cancel/deny → catat saja, jangan aktifkan VIP
+            await catat_payment_event(order_id, user_id, amount, transaction_status.upper() or "UNKNOWN")
+            logger.info(f"ℹ️ Webhook: Order {order_id} status {transaction_status}, tidak aktifkan VIP")
+            return {"status": "ignored", "message": f"Status: {transaction_status}"}
 
     except HTTPException:
         raise

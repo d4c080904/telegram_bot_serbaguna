@@ -1,8 +1,5 @@
 import base64
-import hashlib
-import hmac
 import logging
-import time
 from typing import Optional
 
 import httpx
@@ -24,10 +21,6 @@ def _auth_header() -> dict:
         "Content-Type": "application/json",
         "Accept": "application/json",
     }
-
-
-class MidtransError(Exception):
-    pass
 
 
 async def create_qris_transaction(order_id: str, user_id: str, amount: int = None) -> Optional[dict]:
@@ -81,45 +74,3 @@ async def create_qris_transaction(order_id: str, user_id: str, amount: int = Non
     except Exception as e:
         logger.error(f"create_qris_transaction error: {e}")
         return None
-
-
-def verify_midtrans_signature(order_id: str, status_code: str, gross_amount: str, signature_key: str) -> bool:
-    """Verifikasi signature webhook Midtrans (SHA512).
-    Rumus resmi Midtrans: SHA512 hex = HMAC-SHA512(server_key, order_id|status|gross_amount)
-    NOTE: The webhook uses timestamp|order_id|status|gross_amount, but this function
-    is kept for backward compatibility with the old formula. Webhook uses its own verification."""
-    if not MIDTRANS_SERVER_KEY or not signature_key:
-        return False
-    raw = f"{order_id}|{status_code}|{gross_amount}"
-    calculated_hash = hmac.new(
-        MIDTRANS_SERVER_KEY.encode(), raw.encode(), hashlib.sha512
-    ).hexdigest()
-    return hmac.compare_digest(calculated_hash, signature_key)
-
-
-def verify_midtrans_webhook_signature(timestamp: str, order_id: str, status_code: str, gross_amount: str, signature: str) -> bool:
-    """Verifikasi signature webhook Midtrans (SHA512) with timestamp.
-    Rumus resmi Midtrans: HMAC-SHA512(server_key, timestamp|order_id|status|gross_amount)"""
-    if not MIDTRANS_SERVER_KEY or not signature:
-        return False
-    raw = f"{timestamp}|{order_id}|{status_code}|{gross_amount}"
-    calculated_hash = hmac.new(
-        MIDTRANS_SERVER_KEY.encode(), raw.encode(), hashlib.sha512
-    ).hexdigest()
-    return hmac.compare_digest(calculated_hash, signature)
-
-
-def parse_midtrans_signature(payload: str, signature_field: str) -> tuple:
-    """Parse 'timestamp|signature' menjadi (timestamp, signature)."""
-    parts = signature_field.split("|")
-    if len(parts) != 2:
-        raise MidtransError("Malformed signature")
-    return parts[0], parts[1]
-
-
-def is_signature_recent(timestamp: str, max_age: int = 600) -> bool:
-    try:
-        ts = int(timestamp)
-        return abs(time.time() - ts) <= max_age
-    except (ValueError, TypeError):
-        return False
