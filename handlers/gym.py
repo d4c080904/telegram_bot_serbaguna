@@ -164,12 +164,15 @@ async def handler_gym(message: Message):
             except Exception as e:
                 logger.warning(f"Model {model_name} gagal (gym log): {e}")
                 continue
+            if not hasil.strip():
+                logger.warning(f"Model {model_name} balikin konten kosong (gym log)")
+                continue
 
         if hasil and hasil.strip():
             try: await pesan_tunggu.edit_text(hasil)
             except Exception: await pesan_tunggu.edit_text(strip_markdown(hasil))
         else:
-            await pesan_tunggu.edit_text("❌ AI lagi error nih bro. Coba lagi bentar ya.")
+            await pesan_tunggu.edit_text("❌ Semua model AI lagi lemot/kosong. Coba lagi bentar ya.")
 
     except Exception as e:
         logger.error(f"[gym] error: {e}")
