@@ -16,8 +16,10 @@ def parse_number(val):
     return 0.0
 
 def now_wib():
-    """Waktu sekarang di Asia/Jakarta (WIB), untuk konsistensi timestamp di DB."""
-    return datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=7)))
+    """Waktu WIB sebagai naive datetime (timezone-naive) agar cocok dengan kolom `timestamp without time zone`."""
+    return datetime.datetime.now(
+        datetime.timezone(datetime.timedelta(hours=7))
+    ).replace(tzinfo=None)
 
 async def get_user_profile(user_id):
     try:
@@ -710,9 +712,16 @@ async def admin_list_users(filter_type, offset=0, limit=5):
 async def admin_kick_user(user_id, reason="Melanggar aturan / Tidak bayar"):
     try:
         async with await get_db() as conn:
-            await conn.execute('''UPDATE users SET premium_until = CURRENT_TIMESTAMP, package_type = NULL WHERE user_id = $2''', reason, str(user_id))
+            await conn.execute(
+                '''UPDATE users SET premium_until = CURRENT_TIMESTAMP, package_type = NULL,
+                   is_banned = TRUE, banned_at = CURRENT_TIMESTAMP, banned_reason = $1
+                   WHERE user_id = $2''',
+                reason, str(user_id)
+            )
             return True
-    except Exception as e: logger.error(f"admin_kick_user error: {e}"); return False
+    except Exception as e:
+        logger.error(f"admin_kick_user error: {e}")
+        return False
 
 async def admin_unban_user(user_id, days=30):
     try:
@@ -872,5 +881,5 @@ async def auto_clean_expired_trials():
 
             return deleted_count
     except Exception as e:
-        logger.error(f"auto_clean_expired_trials error: {e}");
+        logger.error(f"auto_clean_expired_trials error: {e}")
         return 0
