@@ -71,7 +71,6 @@ def _validate_upload(image: UploadFile) -> bytes:
     image_bytes = image.file.read(MAX_UPLOAD_SIZE + 1)
     if len(image_bytes) > MAX_UPLOAD_SIZE:
         raise HTTPException(status_code=413, detail="File terlalu besar (maks 5 MB)")
-    # Cek magic bytes minimal 4 byte
     magic_ok = any(image_bytes.startswith(magic) for magic in VALID_IMAGE_MAGIC)
     if not magic_ok:
         raise HTTPException(status_code=400, detail="File bukan gambar yang valid")
@@ -83,7 +82,6 @@ def verify_telegram_data(init_data: str) -> dict:
         if "hash" not in parsed_data: return None
         hash_received = parsed_data.pop("hash")
         auth_date = parsed_data.get("auth_date")
-        # Tolak initData yang lebih tua dari 24 jam (replay attack guard)
         if auth_date:
             try:
                 if abs(time.time() - int(auth_date)) > 86400:
@@ -112,7 +110,6 @@ async def get_vip_user(request: Request):
 
     user_id = str(user_data.get("id"))
 
-    # Admin bypass (dari initData yang divalidasi, bukan query param yang bisa disusupi)
     if str(ADMIN_ID) and user_id == str(ADMIN_ID):
         return user_id
 
@@ -126,16 +123,10 @@ async def get_vip_user(request: Request):
 # ==========================================
 @app.post("/api/user/client-info")
 async def api_client_info(request: Request):
-    """
-    Mini App panggil ini saat pertama kali dibuka:
-    - Simpan IP + fingerprint device untuk anti-bandel
-    - Tolak jika IP/fingerprint sudah pernah klaim Trial oleh user lain
-    """
     user_id = await get_vip_user(request)
     data = await request.json()
     fingerprint = data.get("fingerprint")
 
-    # IP asli klien dari header Cloudflare (fallback socket IP)
     client_ip = request.headers.get("cf-connecting-ip") or (request.client.host if request.client else None)
     if not client_ip:
         raise HTTPException(status_code=400, detail="IP tidak terdeteksi")
@@ -144,13 +135,10 @@ async def api_client_info(request: Request):
         row = await conn.fetchrow("SELECT package_type FROM users WHERE user_id = $1", str(user_id))
         is_trial = row and row['package_type'] == 'trial'
 
-    # Jika user adalah Trial, cek apakah IP/fingerprint sudah dimiliki trial LAIN
     if is_trial:
         clash_owner = await find_trial_clash(str(user_id), client_ip, fingerprint)
         if clash_owner:
-            # Cabut trial bandel sebelum tolak akses
             await revoke_trial_access(str(user_id), "Multi-account terdeteksi (IP/fingerprint duplikat)")
-            # Tolak akses Mini App: multi-account terdeteksi
             raise HTTPException(
                 status_code=403,
                 detail="IP/fingerprint sudah digunakan user lain (multi-account terdeteksi)"
@@ -166,7 +154,6 @@ async def api_client_info(request: Request):
 @app.post("/webhook/qris")
 async def webhook_qris(request: Request):
     try:
-        # Rate limit di paling awal
         client_ip = request.headers.get("cf-connecting-ip") or (
             request.client.host if request.client else "unknown"
         )
@@ -190,7 +177,6 @@ async def webhook_qris(request: Request):
             logger.warning(f"⚠️ Webhook: Field wajib tidak lengkap dari {client_ip}: {list(data.keys())}")
             raise HTTPException(status_code=400, detail="Missing required fields")
 
-        # Rumus RESMI Midtrans: SHA512(order_id + status_code + gross_amount + ServerKey)
         payload = f"{order_id}{status_code}{gross_amount}{MIDTRANS_SERVER_KEY}"
         calculated = hashlib.sha512(payload.encode()).hexdigest()
 
@@ -198,13 +184,11 @@ async def webhook_qris(request: Request):
             logger.warning(f"⚠️ Webhook: Signature tidak valid untuk order {order_id} dari {client_ip}")
             raise HTTPException(status_code=401, detail="Invalid Signature")
 
-        # gross_amount Midtrans bisa "25000.00" → int(float(...))
         try:
             amount = int(float(gross_amount))
         except (ValueError, TypeError):
             raise HTTPException(status_code=400, detail="Invalid gross_amount")
 
-        # Lookup user_id dari payment_events (Midtrans tidak kirim user_id)
         async with await get_db() as conn:
             tx = await conn.fetchrow(
                 "SELECT user_id, status FROM payment_events WHERE transaction_id = $1",
@@ -231,7 +215,6 @@ async def webhook_qris(request: Request):
             logger.info(f"✅ VIP aktif {days} hari untuk user {user_id} (order {order_id}, amount {amount})")
             return {"status": "success", "message": f"VIP Activated ({days} days)"}
         else:
-            # pending/expire/cancel/deny → catat saja, jangan aktifkan VIP
             await catat_payment_event(order_id, user_id, amount, transaction_status.upper() or "UNKNOWN")
             logger.info(f"ℹ️ Webhook: Order {order_id} status {transaction_status}, tidak aktifkan VIP")
             return {"status": "ignored", "message": f"Status: {transaction_status}"}
@@ -276,6 +259,8 @@ async def log_food(request: Request, food_text: str = Form(None), food_image: Up
 
         await update_streak(user_id)
         return {"status": "success", "data": hasil}
+    except HTTPException:
+        raise
     except Exception as e: raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/log_barcode")
@@ -291,22 +276,46 @@ async def api_log_barcode(request: Request, barcode_image: UploadFile = File(...
         if not berhasil: raise HTTPException(status_code=500, detail="Gagal menyimpan data.")
         await update_streak(user_id)
         return {"status": "success", "data": produk}
+    except HTTPException:
+        raise
     except Exception as e: raise HTTPException(status_code=500, detail=str(e))
 
+# ==========================================
+# FIX: meal_planner pakai total_kalori_keluar (bukan total_kalori_terbakar)
+# ==========================================
 @app.get("/api/meal_planner")
 async def api_meal_planner(request: Request):
     user_id = await get_vip_user(request)
     try:
         user = await get_user_profile(user_id)
         async with await get_db() as conn:
-            row = await conn.fetchrow("SELECT total_kalori_masuk, total_kalori_terbakar FROM daily_logs WHERE user_id = $1 AND tanggal = CURRENT_DATE", user_id)
+            row = await conn.fetchrow(
+                "SELECT total_kalori_masuk, total_kalori_keluar FROM daily_logs "
+                "WHERE user_id = $1 AND tanggal = CURRENT_DATE",
+                user_id
+            )
         target = 2500
         masuk = row['total_kalori_masuk'] if row else 0
-        keluar = row['total_kalori_terbakar'] if row else 0
+        keluar = row['total_kalori_keluar'] if row else 0
         sisa = target - (masuk - keluar)
-        resep = await rekomendasi_makanan(sisa, 50, 100, 30, user.get('target', 'recomp'))
+
+        # Clamp biar AI gak dikasih angka negatif kalau user udah over target
+        if sisa < 300:
+            sisa = 300
+
+        target_user = user.get('target', 'recomp') if user else 'recomp'
+
+        resep = await rekomendasi_makanan(sisa, 50, 100, 30, target_user)
+        if not resep:
+            logger.warning(f"⚠️ meal_planner: AI gagal generate resep untuk user {user_id}")
+            raise HTTPException(status_code=502, detail="AI sedang sibuk, coba lagi sebentar")
+
         return {"status": "success", "data": resep}
-    except Exception as e: raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"meal_planner error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/export_pdf")
 async def api_export_pdf(request: Request):
@@ -317,6 +326,8 @@ async def api_export_pdf(request: Request):
             await bot.send_document(chat_id=user_id, document=f, caption="📄 Berikut laporan GymMate lu bro!")
         os.remove(file_path)
         return {"status": "success"}
+    except HTTPException:
+        raise
     except Exception as e: raise HTTPException(status_code=500, detail="Gagal membuat/mengirim PDF")
 
 @app.post("/api/log_water")
@@ -344,7 +355,7 @@ async def log_workout(request: Request):
     profil = await get_user_profile(user_id)
     berat = profil['berat'] if profil else 70
     hasil = await estimasi_kalori_olahraga(teks, berat)
-    if await tambah_workout_log(user_id, hasil['olahraga'], hasil['durasi'], hasil['kalori_terbakar']):
+    if hasil and await tambah_workout_log(user_id, hasil['olahraga'], hasil['durasi'], hasil['kalori_terbakar']):
         return {"status": "success", "data": hasil}
     raise HTTPException(status_code=500)
 
@@ -357,6 +368,8 @@ async def get_stats(request: Request):
 async def api_get_profile(request: Request):
     user_id = await get_vip_user(request)
     profil = await get_gym_profile(user_id)
+    if not profil:
+        raise HTTPException(status_code=404, detail="Profil tidak ditemukan")
     bmi = profil['berat'] / ((profil['tinggi']/100) ** 2) if profil['berat'] and profil['tinggi'] else 0
     return {"nama": profil['nama'], "umur": profil['umur'], "berat": profil['berat'], "tinggi": profil['tinggi'], "target": profil['target'] or 'recomp', "bmi": round(bmi, 1)}
 
@@ -463,8 +476,7 @@ async def api_check_payment(request: Request):
     if not order_id:
         raise HTTPException(status_code=400, detail="Missing order_id")
 
-    from database.db import get_db
-    async with (await get_db()) as conn:
+    async with await get_db() as conn:
         row = await conn.fetchrow(
             "SELECT status, amount FROM payment_events WHERE transaction_id = $1 AND user_id = $2",
             order_id, user_id,
@@ -474,7 +486,6 @@ async def api_check_payment(request: Request):
     amount = row['amount'] if row else 0
 
     if status in ("SUCCESS", "settlement", "capture"):
-        # Ambil durasi dari amount transaksi yang tersimpan, bukan hardcode
         pkg = None
         if amount == 25000:
             pkg = await get_payment_package("vip14")

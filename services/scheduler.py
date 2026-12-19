@@ -9,30 +9,47 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 logger = logging.getLogger(__name__)
 scheduler = AsyncIOScheduler(timezone="Asia/Jakarta")
 
+
 async def send_reminder(context="malam"):
     logger.info(f"⏰ Menjalankan pengingat: {context}...")
-    # Ambil semua user aktif dengan waktu kustom mereka
     users = await get_users_for_custom_reminder()
 
-    for user_id in users:
+    for user_row in users:
+        user_id = None
         try:
-            # Ambil waktu kustom user ini
-            user_times = await get_user_reminder_times(user_id)
-            waktu_pagi = user_times['pagi']
-            waktu_siang = user_times['siang']
-            waktu_malam = user_times['malam']
+            # --- FIX: Extract user_id string dari record (bukan pakai dict mentah) ---
+            # get_users_for_custom_reminder() return list of records (dict-like).
+            # Kalau di-loop langsung, user_row itu record, bukan string.
+            if isinstance(user_row, str):
+                user_id = user_row
+                waktu_pagi = waktu_siang = waktu_malam = None
+            else:
+                user_id = str(user_row['user_id'])
+                # Coba ambil waktu kustom langsung dari record (kalau ada)
+                try:
+                    waktu_pagi = user_row['reminder_time_pagi']
+                    waktu_siang = user_row['reminder_time_siang']
+                    waktu_malam = user_row['reminder_time_malam']
+                except (KeyError, IndexError, TypeError):
+                    waktu_pagi = waktu_siang = waktu_malam = None
+
+            # Fallback: kalau record gak bawa waktu kustom, query ulang via helper
+            if not any([waktu_pagi, waktu_siang, waktu_malam]):
+                user_times = await get_user_reminder_times(user_id)
+                if not user_times:
+                    logger.warning(f"⚠️ User {user_id} gak punya reminder times, skip")
+                    continue
+                waktu_pagi = user_times.get('pagi', '08:00')
+                waktu_siang = user_times.get('siang', '13:00')
+                waktu_malam = user_times.get('malam', '20:00')
 
             if context == "pagi":
-                waktu = waktu_pagi
                 teks = "🌅 <b>SELAMAT PAGI!</b>\n\nJangan lupa sarapan bro. Yuk foto makanan lu sekarang biar api (streak) 🔥 lu tetep nyala!"
             elif context == "siang":
-                waktu = waktu_siang
                 teks = "☀️ <b>WAKTUNYA MAKAN SIANG!</b>\n\nUdah makan siang belum? Jangan lupa dicatat ya biar kalori harian lu seimbang."
             else:
-                waktu = waktu_malam
                 teks = "🌙 <b>PENGINGAT MALAM</b>\n\nBro, ini pengingat terakhir hari ini. Jangan sampe lu lupa catat makanan lu ya, biar api (streak) 🔥 lu gak padam besok!"
 
-            # Buat tombol ganti waktu
             builder = InlineKeyboardBuilder()
             builder.button(text=f"🕰️ Ganti Waktu ({context})", callback_data=f"set_reminder_{context}")
             builder.adjust(1)
@@ -46,24 +63,25 @@ async def send_reminder(context="malam"):
         except Exception as e:
             logger.error(f"Gagal kirim reminder ke {user_id}: {e}")
 
+
 async def auto_cut_vip_expired():
     """Auto-cut masa aktif VIP yang sudah lewat tanggal setiap hari pukul 00:05"""
     logger.info("🔄 Mulai auto-cut masa aktif VIP yang lewat")
     try:
         async with await get_db() as conn:
-            # Ambil user yang premium_until sudah lewat tapi masih is_banned = FALSE
             rows = await conn.fetch(
                 "SELECT user_id FROM users WHERE premium_until <= CURRENT_TIMESTAMP AND is_banned = FALSE"
             )
             for row in rows:
                 user_id = str(row['user_id'])
                 try:
-                    await set_user_premium(user_id, days=0)  # Hapus masa aktif (set ke sekarang)
+                    await set_user_premium(user_id, days=0)
                     logger.info(f"✅ VIP {user_id} auto-cut masa aktif (sudah lewat)")
                 except Exception as e:
                     logger.error(f"Error auto-cut VIP {user_id}: {e}")
     except Exception as e:
         logger.error(f"Error mengambil data auto-cut: {e}")
+
 
 async def run_auto_cleanup_trials():
     """Jalankan auto-cleanup trial expired > 3 hari setiap hari jam 03:00"""
@@ -73,6 +91,7 @@ async def run_auto_cleanup_trials():
         logger.info(f"✅ Auto-cleanup selesai: {deleted} user trial dihapus permanen")
     else:
         logger.info("✅ Auto-cleanup selesai: Tidak ada user trial yang perlu dihapus")
+
 
 def start_scheduler():
     # Jadwal Pagi (08:00)
