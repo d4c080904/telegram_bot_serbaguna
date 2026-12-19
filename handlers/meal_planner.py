@@ -3,7 +3,7 @@ from aiogram import Router, F
 from aiogram.types import CallbackQuery
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from database.queries import get_gym_profile, get_total_makro_hari_ini
-from utils.helpers import hitung_bmr_tdee
+from utils.helpers import hitung_bmr_tdee, md_to_tg_html
 from services.ai import rekomendasi_makanan
 
 logger = logging.getLogger(__name__)
@@ -43,9 +43,10 @@ async def callback_meal_planner(callback: CallbackQuery):
         resep = await rekomendasi_makanan(sisa_kalori, int(sisa_protein), int(sisa_karbo), int(sisa_lemak), target)
         
         if resep:
-            teks = f"🍳 <b>REKOMENDASI MAKANAN</b>\n━━━━━━━━━━━━━━━━━━━━\n\nSisa kalori lu: <b>{sisa_kalori} kcal</b>\n\n{resep}"
+            # FIX: wrap resep dengan md_to_tg_html biar markdown jadi bold
+            teks = f"🍳 <b>REKOMENDASI MAKANAN</b>\n━━━━━━━━━━━━━━━━━━━━\n\nSisa kalori lu: <b>{sisa_kalori} kcal</b>\n\n{md_to_tg_html(resep)}"
             builder = InlineKeyboardBuilder()
-            builder.button(text="🔙 Kembali ke Menu Utama", callback_data="menu_utama") # <--- BALIK KE BERANDA
+            builder.button(text="🔙 Kembali ke Menu Utama", callback_data="menu_utama")
             await callback.message.edit_text(teks, parse_mode="HTML", reply_markup=builder.as_markup())
         else:
             await callback.message.edit_text("❌ AI-nya lagi bingung nyari resep. Coba lagi nanti ya.", parse_mode="HTML")

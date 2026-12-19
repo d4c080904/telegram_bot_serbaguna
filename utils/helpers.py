@@ -12,6 +12,61 @@ def strip_markdown(text):
     text = re.sub(r'^#{1,6}\s+', '', text, flags=re.MULTILINE)
     return text
 
+# ==========================================
+# --- BARU: Convert Markdown → Telegram HTML ---
+# ==========================================
+def md_to_tg_html(text):
+    """
+    Konversi Markdown (yang AI suka output) ke Telegram-safe HTML.
+    
+    Handles:
+    - **bold** / __bold__ → <b>bold</b>
+    - *italic* / _italic_ → <i>italic</i>
+    - `code` → <code>code</code>
+    - ```block``` → <pre>block</pre>
+    - ### Heading → <b>Heading</b>
+    - ~~strike~~ → <s>strike</s>
+    - [text](url) → <a href="url">text</a>
+    - List items (- item, * item, + item) → • item
+    
+    Aman dari XSS karena HTML entities di-escape dulu.
+    """
+    if not text:
+        return text
+    
+    # 1. Escape HTML entities dulu (so <script> jadi &lt;script&gt;)
+    text = html_lib.escape(str(text), quote=False)
+    
+    # 2. Code blocks (multiline) — sebelum bold/italic biar gak nested aneh
+    text = re.sub(r'```(?:\w+)?\n?(.+?)```', r'<pre>\1</pre>', text, flags=re.DOTALL)
+    
+    # 3. Inline code
+    text = re.sub(r'`([^`]+?)`', r'<code>\1</code>', text)
+    
+    # 4. List items di awal baris → bullet •
+    #    Match: - item, * item, + item (di awal baris)
+    text = re.sub(r'^[\*\-+]\s+', '• ', text, flags=re.MULTILINE)
+    
+    # 5. Headings (###, ##, #) → bold (Telegram gak punya tag heading)
+    text = re.sub(r'^#{1,6}\s+(.+)$', r'<b>\1</b>', text, flags=re.MULTILINE)
+    
+    # 6. Bold: **text** dan __text__
+    text = re.sub(r'\*\*(.+?)\*\*', r'<b>\1</b>', text, flags=re.DOTALL)
+    text = re.sub(r'__(.+?)__', r'<b>\1</b>', text, flags=re.DOTALL)
+    
+    # 7. Italic: *text* dan _text_ (negative lookbehind biar gak bentrok dgn bold yg udah diganti)
+    text = re.sub(r'(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)', r'<i>\1</i>', text, flags=re.DOTALL)
+    text = re.sub(r'(?<!_)_(?!_)(.+?)(?<!_)_(?!_)', r'<i>\1</i>', text, flags=re.DOTALL)
+    
+    # 8. Strikethrough: ~~text~~
+    text = re.sub(r'~~(.+?)~~', r'<s>\1</s>', text, flags=re.DOTALL)
+    
+    # 9. Links: [text](url) — URL safe karena udah di-escape
+    text = re.sub(r'\[([^\]]+)\]\((https?://[^\s\)]+)\)', r'<a href="\2">\1</a>', text)
+    
+    return text
+
+
 def buat_caption(judul, ikon="🎥", status="Sukses didownload!"):
     judul = html_lib.escape((judul or "Tanpa judul").strip()[:200])
     return f"{ikon} <b>{judul}</b>\n\n✅ <i>{html_lib.escape(status)}</i>"
@@ -36,8 +91,6 @@ def kategori_bmi(bmi):
     elif bmi < 25: return "Normal"
     elif bmi < 30: return "Overweight"
     else: return "Obesitas"
-
-# --- FUNGSI KALORI TRACKER ---
 
 def hitung_bmr_tdee(umur, berat, tinggi, jenis_kelamin, target, frekuensi_latihan):
     try:

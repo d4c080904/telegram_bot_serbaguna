@@ -106,7 +106,6 @@ async function refreshData() {
     }
 }
 
-// ===== FORMAT TANGGAL BIAR RAPI =====
 function formatTanggal(dateStr) {
     const d = new Date(dateStr);
     const months = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Ags", "Sep", "Okt", "Nov", "Des"];
@@ -121,22 +120,16 @@ function renderCharts(data) {
     Chart.defaults.font.family = "'Inter', sans-serif";
     Chart.defaults.font.size = 11;
 
-    // ==========================================
-    // 1. GRAFIK KALORI (Bar Chart)
-    // ==========================================
     const ctxCal = document.getElementById('calorieChart').getContext('2d');
     
-    // Bikin Gradient Warna Biru (Masuk)
     let gradientBlue = ctxCal.createLinearGradient(0, 0, 0, 200);
     gradientBlue.addColorStop(0, 'rgba(59, 130, 246, 1)');
     gradientBlue.addColorStop(1, 'rgba(59, 130, 246, 0.2)');
 
-    // Bikin Gradient Warna Merah (Bakar)
     let gradientRed = ctxCal.createLinearGradient(0, 0, 0, 200);
     gradientRed.addColorStop(0, 'rgba(239, 68, 68, 1)');
     gradientRed.addColorStop(1, 'rgba(239, 68, 68, 0.2)');
 
-    // Kalau data cuma 1, kita pura-purain 7 hari biar chart-nya gak aneh
     let labelsCal = data.daily.map(i => formatTanggal(i.tanggal));
     let dataMasuk = data.daily.map(i => i.total_kalori_masuk);
     let dataBakar = data.daily.map(i => i.total_kalori_keluar);
@@ -152,64 +145,25 @@ function renderCharts(data) {
         data: { 
             labels: labelsCal, 
             datasets: [
-                { 
-                    label: 'Masuk', 
-                    data: dataMasuk, 
-                    backgroundColor: gradientBlue, 
-                    borderRadius: 6, 
-                    barPercentage: 0.6,
-                    categoryPercentage: 0.8
-                }, 
-                { 
-                    label: 'Bakar', 
-                    data: dataBakar, 
-                    backgroundColor: gradientRed, 
-                    borderRadius: 6,
-                    barPercentage: 0.6,
-                    categoryPercentage: 0.8
-                }
+                { label: 'Masuk', data: dataMasuk, backgroundColor: gradientBlue, borderRadius: 6, barPercentage: 0.6, categoryPercentage: 0.8 }, 
+                { label: 'Bakar', data: dataBakar, backgroundColor: gradientRed, borderRadius: 6, barPercentage: 0.6, categoryPercentage: 0.8 }
             ] 
         },
         options: { 
-            responsive: true, 
-            maintainAspectRatio: false,
+            responsive: true, maintainAspectRatio: false,
             plugins: { 
-                legend: { 
-                    position: 'top', 
-                    labels: { 
-                        boxWidth: 12, 
-                        usePointStyle: true,
-                        pointStyle: 'circle'
-                    } 
-                },
-                tooltip: {
-                    backgroundColor: 'rgba(15, 23, 42, 0.9)',
-                    titleFont: { size: 13 },
-                    bodyFont: { size: 13 },
-                    padding: 10,
-                    cornerRadius: 8
-                }
+                legend: { position: 'top', labels: { boxWidth: 12, usePointStyle: true, pointStyle: 'circle' } },
+                tooltip: { backgroundColor: 'rgba(15, 23, 42, 0.9)', titleFont: { size: 13 }, bodyFont: { size: 13 }, padding: 10, cornerRadius: 8 }
             }, 
             scales: { 
-                x: { 
-                    grid: { display: false } 
-                }, 
-                y: { 
-                    beginAtZero: true,
-                    suggestedMax: 2000, // Biar kalau kosong, batas atasnya gak 1.0
-                    grid: { color: 'rgba(255,255,255,0.05)' },
-                    border: { display: false }
-                } 
+                x: { grid: { display: false } }, 
+                y: { beginAtZero: true, suggestedMax: 2000, grid: { color: 'rgba(255,255,255,0.05)' }, border: { display: false } } 
             } 
         }
     });
 
-    // ==========================================
-    // 2. GRAFIK BERAT BADAN (Line Chart)
-    // ==========================================
     const ctxWeight = document.getElementById('weightChart').getContext('2d');
     
-    // Gradient Hijau
     let gradientGreen = ctxWeight.createLinearGradient(0, 0, 0, 200);
     gradientGreen.addColorStop(0, 'rgba(16, 185, 129, 0.4)'); 
     gradientGreen.addColorStop(1, 'rgba(16, 185, 129, 0)');
@@ -219,7 +173,7 @@ function renderCharts(data) {
     
     if (labelsWeight.length === 1) {
         labelsWeight = [formatTanggal(new Date(Date.now() - 86400000).toISOString().split('T')[0]), labelsWeight[0]];
-        dataWeight = [dataWeight[0], dataWeight[0]]; // Bikin garis datar
+        dataWeight = [dataWeight[0], dataWeight[0]];
     }
 
     wChart = new Chart(ctxWeight, {
@@ -227,50 +181,23 @@ function renderCharts(data) {
         data: { 
             labels: labelsWeight, 
             datasets: [{ 
-                label: 'Berat (kg)', 
-                data: dataWeight, 
-                borderColor: '#10b981', 
-                borderWidth: 3,
-                backgroundColor: gradientGreen, 
-                fill: true, 
-                tension: 0.4,
-                pointBackgroundColor: '#10b981',
-                pointBorderColor: '#0b0f19',
-                pointBorderWidth: 2,
-                pointRadius: 5,
-                pointHoverRadius: 7
+                label: 'Berat (kg)', data: dataWeight, borderColor: '#10b981', borderWidth: 3,
+                backgroundColor: gradientGreen, fill: true, tension: 0.4,
+                pointBackgroundColor: '#10b981', pointBorderColor: '#0b0f19', pointBorderWidth: 2,
+                pointRadius: 5, pointHoverRadius: 7
             }] 
         },
         options: { 
-            responsive: true, 
-            maintainAspectRatio: false,
+            responsive: true, maintainAspectRatio: false,
             plugins: { 
                 legend: { display: false },
-                tooltip: {
-                    backgroundColor: 'rgba(15, 23, 42, 0.9)',
-                    titleFont: { size: 13 },
-                    bodyFont: { size: 13 },
-                    padding: 10,
-                    cornerRadius: 8,
-                    callbacks: {
-                        label: function(context) {
-                            return context.parsed.y + ' kg';
-                        }
-                    }
-                }
+                tooltip: { backgroundColor: 'rgba(15, 23, 42, 0.9)', titleFont: { size: 13 }, bodyFont: { size: 13 }, padding: 10, cornerRadius: 8,
+                    callbacks: { label: function(context) { return context.parsed.y + ' kg'; } } }
             }, 
             scales: { 
-                x: { 
-                    grid: { display: false } 
-                }, 
-                y: { 
-                    beginAtZero: false, // Berat gak mulai dari 0
-                    grid: { color: 'rgba(255,255,255,0.05)' },
-                    border: { display: false },
-                    ticks: {
-                        callback: function(value) { return value + ' kg'; }
-                    }
-                } 
+                x: { grid: { display: false } }, 
+                y: { beginAtZero: false, grid: { color: 'rgba(255,255,255,0.05)' }, border: { display: false },
+                    ticks: { callback: function(value) { return value + ' kg'; } } } 
             } 
         }
     });
@@ -360,13 +287,19 @@ document.getElementById('workoutForm').onsubmit = async (e) => {
     btn.innerText = "🔥 Simpan Latihan";
 };
 
+// ==========================================
+// FIX: equipment analysis pakai marked.parse (biar markdown rapi)
+// ==========================================
 document.getElementById('equipForm').onsubmit = async (e) => {
     e.preventDefault();
     const btn = document.getElementById('btnEquip'); btn.innerText = "⏳ Menganalisis...";
     const fd = new FormData(); fd.append("equipment_image", document.getElementById('equipImage').files[0]);
     const res = await fetch('/api/scan_equipment', { method: 'POST', headers, body: fd });
     const r = document.getElementById('equipResult'); r.style.display = 'block';
-    if(res.ok) { const d = await res.json(); r.innerText = d.data; }
+    if(res.ok) { 
+        const d = await res.json(); 
+        r.innerHTML = marked.parse(d.data || "");  // ← FIX: markdown → HTML
+    }
     else r.innerText = "❌ Gagal mengenali alat.";
     btn.innerText = "📸 Analisis Alat";
 };
@@ -387,12 +320,21 @@ async function logWater(ml) {
     refreshData();
 }
 
+// ==========================================
+// FIX: meal planner pakai marked.parse (biar **Bahan:** jadi bold)
+// ==========================================
 async function generateMeal() {
     const btn = document.getElementById('btnMeal'); btn.innerText = "⏳ AI Mikir...";
     const res = await fetch('/api/meal_planner', { headers });
     const r = document.getElementById('mealResult'); r.style.display = 'block';
-    if(res.ok) { const d = await res.json(); r.innerText = d.data; }
-    else r.innerText = "❌ Gagal generate resep.";
+    if(res.ok) { 
+        const d = await res.json(); 
+        r.innerHTML = marked.parse(d.data || "");  // ← FIX: markdown → HTML
+    }
+    else {
+        const err = await res.json().catch(() => ({}));
+        r.innerText = `❌ Gagal generate resep${err.detail ? ': ' + err.detail : '.'}`;
+    }
     btn.innerText = "✨ Generate Resep";
 }
 
@@ -419,19 +361,10 @@ async function loadHistory() {
         data.history.forEach(item => {
             let icon = "📝";
             let subtext = "";
-            if (item.type === 'food') {
-                icon = "🍽️";
-                subtext = `${item.value} kcal`;
-            } else if (item.type === 'water') {
-                icon = "💧";
-                subtext = `+${item.value} ml`;
-            } else if (item.type === 'weight') {
-                icon = "⚖️";
-                subtext = `${item.value} kg`;
-            } else if (item.type === 'workout') {
-                icon = "🏋️";
-                subtext = `${item.value} kcal` + (item.durasi ? ` • ${item.durasi} mnt` : "");
-            }
+            if (item.type === 'food') { icon = "🍽️"; subtext = `${item.value} kcal`; }
+            else if (item.type === 'water') { icon = "💧"; subtext = `+${item.value} ml`; }
+            else if (item.type === 'weight') { icon = "⚖️"; subtext = `${item.value} kg`; }
+            else if (item.type === 'workout') { icon = "🏋️"; subtext = `${item.value} kcal` + (item.durasi ? ` • ${item.durasi} mnt` : ""); }
             list.innerHTML += `<div class="history-item">
                 <div>${icon} <b>${item.title}</b><br><small>${subtext} • ${item.waktu || '--:--'}</small></div>
                 <button class="btn-delete" onclick="deleteLog('${item.type}', ${item.id})">🗑️</button>
@@ -485,7 +418,6 @@ async function clearChat() {
 // ===== CAPTURE IP + FINGERPRINT PADA FIRST OPEN =====
 const capture_ip_fingerprint = async () => {
     try {
-        // Generate or get existing fingerprint
         let fp = localStorage.getItem('gymmate_fingerprint');
         if (!fp) {
             fp = 'fp_' + Math.random().toString(36).substr(2, 9) + '_' + Date.now();
@@ -501,7 +433,7 @@ const capture_ip_fingerprint = async () => {
         console.error('IP/Fingerprint capture failed:', err);
     }
 }
-// Panggil setelah loadProfile
+
 async function initApp() {
     await loadProfile();
     await refreshData();

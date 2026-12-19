@@ -8,7 +8,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from database.queries import get_gym_profile, save_gym_profile
 from database.db import get_db
 from services.ai import analisis_gym_noob, analisis_gym_pro, MODEL_GROQ_LIST
-from utils.helpers import hitung_bmi, kategori_bmi, strip_markdown
+from utils.helpers import hitung_bmi, kategori_bmi, strip_markdown, md_to_tg_html
 from utils.state import set_gym_wizard, get_gym_wizard, clear_gym_wizard
 from bot_instance import groq_client
 
@@ -38,7 +38,7 @@ async def tampil_menu_gym(chat_id, user_id, message_id=None, bot=None):
     builder.button(text="💪 Mode Pro Gym", callback_data="gym_pro_start")
     builder.button(text="📊 Profil Saya", callback_data="gym_view_profile")
     builder.button(text="📝 Log Latihan", callback_data="gym_log_info")
-    builder.button(text="🔙 Kembali ke MENU UTAMA", callback_data="menu_utama") # <--- BALIK KE BERANDA
+    builder.button(text="🔙 Kembali ke MENU UTAMA", callback_data="menu_utama")
     builder.adjust(2, 2, 1)
 
     try:
@@ -169,10 +169,10 @@ async def handler_gym(message: Message):
                 continue
 
         if hasil and hasil.strip():
-            try: await pesan_tunggu.edit_text(hasil)
+            # FIX: wrap md_to_tg_html + parse_mode HTML
+            try: await pesan_tunggu.edit_text(md_to_tg_html(hasil), parse_mode="HTML")
             except Exception: await pesan_tunggu.edit_text(strip_markdown(hasil))
         else:
-            # Fallback: coba prompt lebih simple kalau semua model balikin kosong
             logger.warning("Semua model Groq balikin konten kosong untuk /gym log, coba prompt fallback")
             try:
                 response = await groq_client.chat.completions.create(
@@ -186,7 +186,7 @@ async def handler_gym(message: Message):
                 )
                 fallback = response.choices[0].message.content.strip()
                 if fallback and fallback.strip():
-                    try: await pesan_tunggu.edit_text(fallback)
+                    try: await pesan_tunggu.edit_text(md_to_tg_html(fallback), parse_mode="HTML")
                     except Exception: await pesan_tunggu.edit_text(strip_markdown(fallback))
                 else:
                     await pesan_tunggu.edit_text("❌ Semua model AI lagi lemot/kosong. Coba lagi bentar ya.")
@@ -222,11 +222,8 @@ async def proses_gym_wizard(message: Message, wizard: dict):
         if target not in ('bulking', 'cutting', 'recomp', 'strength') or level not in ('beginner', 'intermediate', 'advanced'):
             await message.reply("❌ Pilihan target atau level salah. Cek lagi formatnya.")
             return
-        # Alat bebas teks: user boleh ngetik apa aja (dumbell, dumbbell barbell, alat rumah, dll)
-        # Normalisasi ringan: kalau kosong pakai default, selain itu simpan apa adanya
         if not alat:
             alat = 'gym_full'
-        # Petakan sebutan awam ke kode internal kalau cocok, selain itu biarkan bebas
         alat_lower = alat.lower().replace('-', '_').replace(' ', '_')
         peta_alat = {
             'gym_full': 'gym_full', 'gym': 'gym_full', 'full_gym': 'gym_full',
@@ -254,14 +251,14 @@ async def proses_gym_wizard(message: Message, wizard: dict):
         hasil = await analisis_gym_pro(data_pro)
 
         if hasil and hasil.strip():
-            # Split long messages to avoid Telegram 4096 char limit
+            # FIX: wrap md_to_tg_html (in each chunk)
             if len(hasil) > 4096:
                 chunks = [hasil[i:i+4096] for i in range(0, len(hasil), 4096)]
                 for chunk in chunks:
-                    try: await message.answer(chunk, parse_mode="HTML")
+                    try: await message.answer(md_to_tg_html(chunk), parse_mode="HTML")
                     except Exception: await message.answer(strip_markdown(chunk))
             else:
-                try: await message.answer(hasil, parse_mode="HTML")
+                try: await message.answer(md_to_tg_html(hasil), parse_mode="HTML")
                 except Exception: await message.answer(strip_markdown(hasil))
         else:
             await message.answer("❌ AI-nya lagi error. Coba lagi nanti ya.")
@@ -301,7 +298,8 @@ async def callback_gym_noob_start(callback: CallbackQuery):
         hasil = await analisis_gym_noob(profil.get('umur'), profil.get('berat'), profil.get('tinggi'))
 
         if hasil and hasil.strip():
-            try: await callback.message.answer(hasil, parse_mode="HTML")
+            # FIX: wrap md_to_tg_html
+            try: await callback.message.answer(md_to_tg_html(hasil), parse_mode="HTML")
             except Exception: await callback.message.answer(strip_markdown(hasil))
         else:
             await callback.message.answer("❌ AI error. Coba lagi.")

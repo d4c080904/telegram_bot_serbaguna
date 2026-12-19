@@ -4,7 +4,7 @@ from aiogram.types import CallbackQuery, Message
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from database.queries import set_chat_mode, hapus_chat_history
 from services.pt_chat import proses_chat_pt_core
-from utils.helpers import strip_markdown
+from utils.helpers import strip_markdown, md_to_tg_html
 
 logger = logging.getLogger(__name__)
 router = Router()
@@ -85,8 +85,9 @@ async def proses_chat_pt(message: Message):
         return
         
     balasan = result["data"]
+    # FIX: wrap md_to_tg_html (AI output usually has markdown like **bold**)
     try:
-        await pesan_tunggu.edit_text(balasan, parse_mode="HTML", reply_markup=builder.as_markup())
+        await pesan_tunggu.edit_text(md_to_tg_html(balasan), parse_mode="HTML", reply_markup=builder.as_markup())
     except Exception:
         try:
             await pesan_tunggu.edit_text(strip_markdown(balasan), reply_markup=builder.as_markup())
