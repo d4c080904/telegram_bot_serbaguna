@@ -5,9 +5,10 @@ from aiogram.types import Message, CallbackQuery
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
+from aiogram.dispatcher.event.bases import SkipHandler  # ✅ FIX
 
 from database.queries import (
-    get_gym_profile, get_total_makro_hari_ini, get_history_makanan_hari_ini, 
+    get_gym_profile, get_total_makro_hari_ini, get_history_makanan_hari_ini,
     hapus_log_terakhir, save_wizard_state, delete_wizard_state, get_wizard_state,
     tambah_workout_log, get_total_kalori_terbakar_hari_ini, get_history_workout_hari_ini
 )
@@ -28,14 +29,14 @@ class WorkoutState(StatesGroup):
 
 async def tampil_dashboard_kalori(chat_id, user_id, message_id=None, bot=None):
     profil = await get_gym_profile(user_id)
-    
+
     if not profil or not profil['berat'] or not profil['tinggi']:
         teks = "⚠️ <b>Lu belum lengkap ngisi profil Gym!</b>\n\nBiar AI bisa ngitung kalori harian lu, isi dulu profil Gym lu ya."
         builder = InlineKeyboardBuilder()
         builder.button(text="💪 Ke Menu Gym", callback_data="menu_gym")
-        if message_id: 
+        if message_id:
             await bot.edit_message_text(teks, chat_id=chat_id, message_id=message_id, parse_mode="HTML", reply_markup=builder.as_markup())
-        else: 
+        else:
             await bot.send_message(chat_id, teks, parse_mode="HTML", reply_markup=builder.as_markup())
         return
 
@@ -43,30 +44,29 @@ async def tampil_dashboard_kalori(chat_id, user_id, message_id=None, bot=None):
     batas_kalori_statis = hitung_bmr_tdee(profil['umur'], profil['berat'], profil['tinggi'], profil['jenis_kelamin'] or 'L', target, profil['frekuensi'] or 3)
     batas_kalori, alasan_tdee = await hitung_adaptive_tdee(user_id, batas_kalori_statis, target, profil['berat'])
 
-    # Sesuaikan kalori ke target BB kalau user sudah atur target berat badan
     info_target_bb = None
     if profil.get('target_weight'):
         batas_kalori, info_target_bb = kalori_untuk_target_bb(batas_kalori, profil['berat'], profil['target_weight'])
 
     batas_gula = 25 if target == 'cutting' else 50
-    
+
     masuk_kalori, masuk_gula = await get_total_makro_hari_ini(user_id)
     terbakar_kalori = await get_total_kalori_terbakar_hari_ini(user_id)
-    
+
     masuk_kalori = int(masuk_kalori)
     masuk_gula = round(float(masuk_gula), 1)
-    
+
     net_kalori = masuk_kalori - terbakar_kalori
     sisa_kalori = batas_kalori - net_kalori
     sisa_gula = round(batas_gula - masuk_gula, 1)
-    
+
     now = datetime.datetime.now(WIB_TZ)
     hari_id = HARI_INDONESIA.get(now.strftime("%A"), now.strftime("%A"))
     bulan_id = BULAN_INDONESIA.get(now.strftime("%B"), now.strftime("%B"))
     waktu_str = f"{hari_id}, {now.day} {bulan_id} {now.year} | {now.strftime('%H:%M')} WIB"
-    
+
     icon_gula = "✅" if sisa_gula >= 0 else "🚨"
-    
+
     info_tdee = ""
     if "Stagnan" in alasan_tdee or "naikkan" in alasan_tdee or "kurangi" in alasan_tdee:
         info_tdee = f"📉 <i>Auto-Adjust: {alasan_tdee}</i>\n"
@@ -97,7 +97,7 @@ async def tampil_dashboard_kalori(chat_id, user_id, message_id=None, bot=None):
         f"{icon_gula} Sisa: {sisa_gula} g\n\n"
         "Silakan pilih aksi di bawah:"
     )
-    
+
     builder = InlineKeyboardBuilder()
     builder.button(text="📸 Foto Makanan", callback_data="kalori_foto")
     builder.button(text="📷 Scan Barcode", callback_data="menu_barcode")
@@ -105,13 +105,13 @@ async def tampil_dashboard_kalori(chat_id, user_id, message_id=None, bot=None):
     builder.button(text="📝 Hapus Log Makanan", callback_data="kalori_hapus")
     builder.button(text="📊 Lihat History", callback_data="kalori_history")
     builder.button(text="🔙 Kembali ke Menu Utama", callback_data="menu_utama")
-    
+
     builder.adjust(2, 1, 2, 1)
-    
+
     try:
-        if message_id: 
+        if message_id:
             await bot.edit_message_text(teks, chat_id=chat_id, message_id=message_id, parse_mode="HTML", reply_markup=builder.as_markup())
-        else: 
+        else:
             await bot.send_message(chat_id, teks, parse_mode="HTML", reply_markup=builder.as_markup())
     except Exception as e:
         if "message is not modified" not in str(e):
@@ -129,14 +129,14 @@ async def callback_kalori_olahraga(callback: CallbackQuery, state: FSMContext):
     try:
         await callback.answer()
         await state.set_state(WorkoutState.waiting_workout_text)
-        
+
         teks = "🏃‍♂️ <b>CATAT OLAHRAGA</b>\n\nSilakan ketik jenis olahraga dan durasinya.\n<i>Contoh: lari 30 menit, angkat beban 1 jam, sepeda 45 menit</i>"
         builder = InlineKeyboardBuilder()
         builder.button(text="❌ Batal", callback_data="menu_kalori")
-        
-        try: 
+
+        try:
             await callback.message.edit_text(teks, parse_mode="HTML", reply_markup=builder.as_markup())
-        except Exception: 
+        except Exception:
             await callback.message.answer(teks, parse_mode="HTML", reply_markup=builder.as_markup())
     except Exception as e: logger.error(f"kalori_olahraga error: {e}")
 
@@ -144,35 +144,35 @@ async def callback_kalori_olahraga(callback: CallbackQuery, state: FSMContext):
 async def proses_input_olahraga(message: Message, state: FSMContext):
     user_id = str(message.from_user.id)
     teks_input = message.text.strip()
-    
+
     if teks_input == '/cancel':
         await state.clear()
         await tampil_dashboard_kalori(message.chat.id, user_id, bot=message.bot)
         return
-        
+
     await state.clear()
     pesan_tunggu = await message.reply("⏳ <i>AI lagi ngitung kalori yang lu bakar...</i>", parse_mode="HTML")
-    
+
     try:
         profil = await get_gym_profile(user_id)
         berat = profil['berat'] if profil else 70
-        
+
         hasil_ai = await estimasi_kalori_olahraga(teks_input, berat)
-        
+
         if not hasil_ai:
             await pesan_tunggu.edit_text("❌ AI gagal memahami input olahraga lu. Coba format lain.")
             return
-            
+
         olahraga = hasil_ai.get('olahraga', 'Olahraga')
         durasi = hasil_ai.get('durasi', 30)
         kalori = hasil_ai.get('kalori_terbakar', 200)
-        
+
         berhasil = await tambah_workout_log(user_id, olahraga, durasi, kalori)
-        
+
         if berhasil:
             builder = InlineKeyboardBuilder()
             builder.button(text="🔙 Kembali ke Dashboard", callback_data="menu_kalori")
-            
+
             await pesan_tunggu.edit_text(
                 f"✅ <b>Olahraga Tercatat!</b>\n\n"
                 f"🏃‍♂️ Jenis: <b>{olahraga}</b>\n"
@@ -184,7 +184,7 @@ async def proses_input_olahraga(message: Message, state: FSMContext):
             await tampil_dashboard_kalori(message.chat.id, user_id, bot=message.bot)
         else:
             await pesan_tunggu.edit_text("❌ Gagal menyimpan log olahraga ke database.")
-            
+
     except Exception as e:
         logger.error(f"proses_input_olahraga error: {e}")
         await pesan_tunggu.edit_text("❌ Terjadi kesalahan sistem.")
@@ -194,14 +194,14 @@ async def callback_kalori_foto(callback: CallbackQuery):
     try:
         await callback.answer()
         await save_wizard_state(str(callback.from_user.id), "waiting_food_photo", "waiting", {})
-        
+
         teks = "📸 <b>Silakan kirim foto makanan lu sekarang.</b>\n\n<i>(Boleh tambahkan caption nama makanannya biar AI makin akurat)</i>"
         builder = InlineKeyboardBuilder()
         builder.button(text="❌ Batal", callback_data="menu_kalori")
-        
-        try: 
+
+        try:
             await callback.message.edit_text(teks, parse_mode="HTML", reply_markup=builder.as_markup())
-        except Exception: 
+        except Exception:
             await callback.message.answer(teks, parse_mode="HTML", reply_markup=builder.as_markup())
     except Exception as e: logger.error(f"kalori_foto error: {e}")
 
@@ -222,14 +222,14 @@ async def callback_kalori_history(callback: CallbackQuery):
         await callback.answer()
         history_food = await get_history_makanan_hari_ini(str(callback.from_user.id))
         history_workout = await get_history_workout_hari_ini(str(callback.from_user.id))
-        
+
         now = datetime.datetime.now(WIB_TZ)
         hari_id = HARI_INDONESIA.get(now.strftime("%A"), now.strftime("%A"))
         bulan_id = BULAN_INDONESIA.get(now.strftime("%B"), now.strftime("%B"))
         tanggal_str = f"{hari_id}, {now.day} {bulan_id} {now.year}"
-        
+
         teks = f"📊 <b>HISTORY HARI INI</b>\n📅 <b>{tanggal_str}</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
-        
+
         teks += "<b>🍽️ MAKANAN</b>\n"
         if not history_food:
             teks += "Belum ada makanan yang dicatat.\n"
@@ -237,20 +237,20 @@ async def callback_kalori_history(callback: CallbackQuery):
             for i, row in enumerate(history_food, 1):
                 gula = round(float(row['gula']), 1) if row['gula'] else 0.0
                 teks += f"{i}. {row['nama_makanan']} ({row['kalori']} kcal | 🍭 {gula}g)\n"
-                
+
         teks += "\n<b>🏃‍♂️ OLAHRAGA</b>\n"
         if not history_workout:
             teks += "Belum ada olahraga yang dicatat.\n"
         else:
             for i, row in enumerate(history_workout, 1):
                 teks += f"{i}. {row['olahraga']} ({row['durasi']}mnt | 🔥 {row['kalori_terbakar']} kcal)\n"
-        
+
         builder = InlineKeyboardBuilder()
         builder.button(text="🔙 Kembali", callback_data="menu_kalori")
-        
-        try: 
+
+        try:
             await callback.message.edit_text(teks, parse_mode="HTML", reply_markup=builder.as_markup())
-        except Exception: 
+        except Exception:
             await callback.message.answer(teks, parse_mode="HTML", reply_markup=builder.as_markup())
     except Exception as e: logger.error(f"kalori_history error: {e}")
 
@@ -261,36 +261,36 @@ async def proses_foto_makanan(message: Message):
     # GUARD: proses foto makanan hanya bila user sedang dalam mode "waiting_food_photo"
     state = await get_wizard_state(user_id, "waiting_food_photo")
     if not state:
-        return  # tidak ada state, abaikan foto
+        # ✅ FIX: SkipHandler biar pesan diterusin ke router lain (equipment/barcode)
+        raise SkipHandler()
 
     await delete_wizard_state(user_id, "waiting_food_photo")
-    
+
     await message.bot.send_chat_action(message.chat.id, 'typing')
     pesan_tunggu = await message.reply("⏳ <i>AI Ahli Gizi lagi menganalisis makanan & gulanya...</i>", parse_mode="HTML")
-    
+
     try:
         file_id = message.photo[-1].file_id
         file_info = await message.bot.get_file(file_id)
-        
+
         if not file_info:
             await pesan_tunggu.edit_text("❌ Gagal mengambil file foto dari server Telegram.")
             return
-            
+
         downloaded_file = await message.bot.download_file(file_info.file_path)
-        
+
         if not downloaded_file:
             await pesan_tunggu.edit_text("❌ Gagal mengunduh foto. Coba kirim ulang.")
             return
-            
+
         image_bytes = downloaded_file.read()
-        
+
         if not image_bytes or len(image_bytes) == 0:
             await pesan_tunggu.edit_text("❌ Foto yang dikirim kosong atau rusak.")
             return
-        
+
         caption = message.caption or ""
-        
-        # FIX: panggil fungsi core yang sudah benar
+
         result = await proses_foto_makanan_core(
             user_id=user_id,
             image_bytes=image_bytes,
@@ -298,29 +298,29 @@ async def proses_foto_makanan(message: Message):
             message_id=pesan_tunggu.message_id,
             photo_message_id=message.message_id
         )
-        
+
         builder = InlineKeyboardBuilder()
-        builder.button(text="🔙 Kembali ke Menu Utama", callback_data="menu_utama") 
-        
+        builder.button(text="🔙 Kembali ke Menu Utama", callback_data="menu_utama")
+
         if result["status"] == "duplicate":
             await pesan_tunggu.edit_text(
                 "⚠️ <b>Foto Duplikat Terdeteksi!</b>\n\nFoto ini persis kayak yang udah lu kirim dan catat hari ini. Biar kalori lu nggak dobel, gw abaikan ya bro. 👍",
                 parse_mode="HTML", reply_markup=builder.as_markup()
             )
             return
-            
+
         if result["status"] == "ai_failed":
             await pesan_tunggu.edit_text("❌ AI gagal menganalisis foto. Coba kirim ulang dengan foto yang lebih jelas.", reply_markup=builder.as_markup())
             return
-            
+
         if result["status"] == "db_failed":
             await pesan_tunggu.edit_text("❌ Gagal menyimpan data ke database.", reply_markup=builder.as_markup())
             return
-            
+
         if result["status"] == "error":
             await pesan_tunggu.edit_text("❌ Terjadi kesalahan sistem saat memproses foto.", reply_markup=builder.as_markup())
             return
-            
+
         hasil = result["data"]
         gula_hasil = round(float(hasil.get('gula', 0)), 1)
 
@@ -336,7 +336,7 @@ async def proses_foto_makanan(message: Message):
         )
         await pesan_tunggu.edit_text(teks_balasan, parse_mode="HTML", reply_markup=builder.as_markup())
         await tampil_dashboard_kalori(message.chat.id, user_id, bot=message.bot)
-        
+
     except Exception as e:
         logger.error(f"proses_foto_makanan error: {e}")
         await pesan_tunggu.edit_text("❌ Terjadi kesalahan saat memproses foto.")

@@ -2,10 +2,8 @@ import logging
 from aiogram import Router, F
 from aiogram.types import Message, CallbackQuery
 from aiogram.utils.keyboard import InlineKeyboardBuilder
+from aiogram.dispatcher.event.bases import SkipHandler  # ✅ FIX
 
-# ----------------------------------------------------------------------
-# Import fungsi inti proses foto alat (yang memanggil analisis_alat_gym)
-# ----------------------------------------------------------------------
 from services.equipment import proses_foto_alat_core
 from database.queries import save_wizard_state, delete_wizard_state, get_wizard_state
 from utils.helpers import md_to_tg_html, strip_markdown
@@ -13,9 +11,6 @@ from utils.helpers import md_to_tg_html, strip_markdown
 logger = logging.getLogger(__name__)
 router = Router()
 
-# ----------------------------------------------------------------------
-# 1️⃣ Callback: menu_scan_alat
-# ----------------------------------------------------------------------
 @router.callback_query(F.data == "menu_scan_alat")
 async def callback_scan_alat(callback: CallbackQuery):
     try:
@@ -38,29 +33,23 @@ async def callback_scan_alat(callback: CallbackQuery):
 
         try:
             await callback.message.edit_text(
-                teks,
-                parse_mode="HTML",
-                reply_markup=builder.as_markup(),
+                teks, parse_mode="HTML", reply_markup=builder.as_markup()
             )
         except Exception:
             await callback.message.answer(
-                teks,
-                parse_mode="HTML",
-                reply_markup=builder.as_markup(),
+                teks, parse_mode="HTML", reply_markup=builder.as_markup()
             )
     except Exception as e:
         logger.error(f"scan_alat error: {e}")
 
-# ----------------------------------------------------------------------
-# 2️⃣ Handler: proses foto alat gym
-# ----------------------------------------------------------------------
 @router.message(F.photo)
 async def proses_foto_alat(message: Message):
     user_id = str(message.from_user.id)
 
     state = await get_wizard_state(user_id, "waiting_equipment_photo")
     if not state:
-        return
+        # ✅ FIX: SkipHandler biar diterusin ke router lain (barcode, dll)
+        raise SkipHandler()
 
     await delete_wizard_state(user_id, "waiting_equipment_photo")
 
@@ -92,7 +81,6 @@ async def proses_foto_alat(message: Message):
         builder = InlineKeyboardBuilder()
         builder.button(text="🔙 Kembali ke Menu Utama", callback_data="menu_utama")
 
-        # FIX: wrap md_to_tg_html + parse_mode HTML
         try:
             await pesan_tunggu.edit_text(md_to_tg_html(hasil), parse_mode="HTML", reply_markup=builder.as_markup())
         except Exception:

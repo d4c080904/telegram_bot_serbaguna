@@ -5,7 +5,7 @@ from aiogram import Bot
 from aiogram.types import BotCommand
 from bot_instance import bot, dp
 from database.db import create_pool, setup_db, close_pool
-from api_server import app as fastapi_app 
+from api_server import app as fastapi_app
 
 from handlers import start as start_router
 from handlers import calorie as calorie_router
@@ -14,19 +14,28 @@ from handlers import gym as gym_router
 from handlers import equipment as equipment_router
 from handlers import progress as progress_router
 from handlers import meal_planner as meal_router
-from handlers import export as export_router 
+from handlers import export as export_router
 from handlers import voice as voice_router
 from handlers import barcode as barcode_router
 from handlers import premium as premium_router
-from handlers import admin as admin_router 
+from handlers import admin as admin_router
 from handlers import commands as commands_router
-from handlers import router as main_router 
+from handlers import router as main_router
 from services.ai import init_models
 from services.scheduler import start_scheduler
 from middlewares.premium_gate import PremiumGateMiddleware
 
-logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s', datefmt='%Y-%m-%d %H:%M:%S', handlers=[logging.FileHandler('bot.log', encoding='utf-8'), logging.StreamHandler()])
-logger = logging.getLogger(__name__) 
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s [%(levelname)s] %(message)s',
+    datefmt='%Y-%m-%d %H:%M:%S',
+    handlers=[
+        logging.FileHandler('bot.log', encoding='utf-8'),
+        logging.StreamHandler()
+    ]
+)
+logger = logging.getLogger(__name__)
+
 
 async def set_bot_commands(bot: Bot):
     commands = [
@@ -46,6 +55,7 @@ async def set_bot_commands(bot: Bot):
     ]
     await bot.set_my_commands(commands)
 
+
 async def main():
     logger.info("🚀 Memulai GymBot AI (Async Engine)...")
     await create_pool()
@@ -53,10 +63,17 @@ async def main():
     await init_models()
     await set_bot_commands(bot)
     start_scheduler()
-    
+
     dp.message.middleware(PremiumGateMiddleware())
     dp.callback_query.middleware(PremiumGateMiddleware())
-    
+
+    # ✅ URUTAN ROUTER AMAN DENGAN SkipHandler:
+    # - calorie.py punya @router.message(F.photo) + SkipHandler
+    #   → kalau bukan waiting_food_photo, skip ke router berikutnya
+    # - equipment.py punya @router.message(F.photo) + SkipHandler
+    #   → kalau bukan waiting_equipment_photo, skip ke router berikutnya
+    # - barcode.py (kalau punya F.photo) harus punya SkipHandler juga
+    # Hasilnya: berapapun urutannya, foto akan jatuh ke handler yang state-nya cocok.
     dp.include_router(start_router.router)
     dp.include_router(commands_router.router)
     dp.include_router(calorie_router.router)
@@ -70,15 +87,14 @@ async def main():
     dp.include_router(barcode_router.router)
     dp.include_router(premium_router.router)
     dp.include_router(admin_router.router)
-    dp.include_router(main_router.router) 
-    
+    dp.include_router(main_router.router)
+
     logger.info("✅ Semua Router berhasil didaftarkan.")
-    
-    # LOG LEVEL UDAH GW UBAH JADI INFO BIAR API KELIATAN
+
     config = uvicorn.Config(fastapi_app, host="0.0.0.0", port=8000, log_level="info")
     server = uvicorn.Server(config)
-    asyncio.create_task(server.serve()) 
-    
+    asyncio.create_task(server.serve())
+
     logger.info("✅ Bot & Web Server berhasil jalan! (Mode Async)")
     try:
         await dp.start_polling(bot)
@@ -86,6 +102,7 @@ async def main():
         await close_pool()
         await bot.session.close()
         logger.info("🔌 Bot dimatikan dengan bersih.")
+
 
 if __name__ == "__main__":
     try:
