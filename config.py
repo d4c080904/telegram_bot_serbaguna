@@ -18,6 +18,12 @@ MIDTRANS_SIGNATURE_SECRET = os.getenv("MIDTRANS_SIGNATURE_SECRET", MIDTRANS_SERV
 MIDTRANS_IS_PRODUCTION = os.getenv("MIDTRANS_IS_PRODUCTION", "false").lower() == "true"
 MIDTRANS_VIP_PRICE = int(os.getenv("MIDTRANS_VIP_PRICE", "50000"))
 PAYMENT_CALLBACK_URL = os.getenv("PAYMENT_CALLBACK_URL")
+
+# ✅ Mini App URL: ambil dari .env, fallback ke base domain PAYMENT_CALLBACK_URL
+WEBAPP_URL = (os.getenv("WEBAPP_URL") or (
+    PAYMENT_CALLBACK_URL.split("/webhook/")[0] if PAYMENT_CALLBACK_URL else ""
+)).rstrip("/")
+
 # Xendit optional – not used currently
 XENDIT_API_KEY = os.getenv("XENDIT_API_KEY", "")
 
@@ -34,6 +40,8 @@ if not MIDTRANS_SERVER_KEY:
     raise ValueError("❌ MIDTRANS_SERVER_KEY belum diisi di file .env!")
 if not PAYMENT_CALLBACK_URL:
     raise ValueError("❌ PAYMENT_CALLBACK_URL belum diisi di file .env!")
+if not WEBAPP_URL:
+    raise ValueError("❌ WEBAPP_URL belum diisi dan gagal fallback dari PAYMENT_CALLBACK_URL!")
 
 # --- KONFIGURASI LAINNYA ---
 COOKIES_FILE = "cookies.txt"

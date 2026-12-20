@@ -17,13 +17,11 @@ from database.queries import (
     list_payment_packages, activate_trial, get_user_package_type
 )
 from database.db import get_db
-from config import ADMIN_ID
+from config import ADMIN_ID, WEBAPP_URL  # ✅ FIX: ambil WEBAPP_URL dari config/.env
 
 logger = logging.getLogger(__name__)
 router = Router()
 
-# ✅ UPDATE URL CLOUDFLARE TUNNEL BARU
-WEBAPP_URL = "https://transformation-dental-unit-strengths.trycloudflare.com"
 
 async def buat_ringkasan_dashboard(user_id):
     air = await get_total_air_hari_ini(user_id)
@@ -39,7 +37,6 @@ async def buat_ringkasan_dashboard(user_id):
 
     streak = await get_user_streak(user_id)
 
-    # Tambahan: total kalori harian
     total_kalori, _ = await get_total_makro_hari_ini(user_id)
 
     return (
@@ -61,7 +58,6 @@ async def kirim_sambutan(message: Message, state: FSMContext):
 
         is_admin = (user_id == str(ADMIN_ID))
 
-        # Admin selalu bypass
         if is_admin:
             is_vip_db = True
             is_vip = True
@@ -70,11 +66,9 @@ async def kirim_sambutan(message: Message, state: FSMContext):
             is_vip = is_vip_db
 
         if not is_vip:
-            # USER BELUM BAYAR / EXPIRED - Tampilkan 3 paket
             logger.info(f"User {user_id} bukan VIP/Expired, tampilkan menu 3 paket.")
             packages = await list_payment_packages()
 
-            # Filter hanya yang aktif dan urutkan: trial, vip14, vip30
             package_order = {'trial': 0, 'vip14': 1, 'vip30': 2}
             packages.sort(key=lambda p: package_order.get(p['package_id'], 99))
 
@@ -109,7 +103,6 @@ async def kirim_sambutan(message: Message, state: FSMContext):
             await message.answer(teks, parse_mode="HTML", reply_markup=builder.as_markup())
             return
 
-        # USER SUDAH VIP / ADMIN
         user = await get_user_profile(user_id)
 
         if not user:
@@ -402,33 +395,25 @@ async def callback_pkg_trial(callback: CallbackQuery):
         await callback.answer()
         user_id = str(callback.from_user.id)
 
-        # Cek apakah user sudah pernah trial (1x per akun Telegram)
         existing_pkg = await get_user_package_type(user_id)
         if existing_pkg == 'trial':
             await callback.answer("❌ Lu udah pernah pakai Trial gratis sebelumnya!", show_alert=True)
             return
 
-        # Cek klaim trial di tabel trial_claims (anti-bandel multi-account)
-        # IP/fingerprint tidak tersedia di Telegram polling, cuma lewat Mini App (HTTP).
-        # Di sini cuma cek user_id-nya sudah pernah klaim apa belum.
-        # IP tidak diketahui di sini, cek pakai user_id saja di trial_claims
         async with await get_db() as conn:
             row = await conn.fetchrow("SELECT id FROM trial_claims WHERE user_id = $1", str(user_id))
             if row:
                 await callback.answer("❌ Lu udah pernah klaim Trial gratis!", show_alert=True)
                 return
 
-        # Aktifkan trial
         success = await activate_trial(user_id)
         if not success:
             await callback.answer("❌ Gagal mengaktifkan trial. Coba lagi nanti.", show_alert=True)
             return
 
-        # Catat klaim Trial untuk anti-bandel (IP/fingerprint diisi saat buka Mini App)
         from database.queries import record_trial_claim
         await record_trial_claim(user_id, ip=None, fingerprint=None)
 
-        # Langsung minta onboarding jika belum punya profil
         user = await get_user_profile(user_id)
         if not user:
             await set_onboarding_wizard(user_id, 'nama', {})
@@ -440,7 +425,6 @@ async def callback_pkg_trial(callback: CallbackQuery):
             )
             return
 
-        # Sudah punya profil, masuk dashboard
         from keyboards.menus import buat_menu_utama, teks_menu_utama
         ringkasan = await buat_ringkasan_dashboard(user_id)
         teks = f"🎉 <b>TRIAL 1 HARI DIAKTIFKAN!</b>\n\nSelamat! Lu sekarang bisa akses semua fitur GymMate selama 1 hari GRATIS! 🔥\n\nHalo <b>{user['nama']}</b>! 👋\n\n" + teks_menu_utama(ringkasan)
@@ -478,17 +462,16 @@ async def callback_pkg_vip14(callback: CallbackQuery):
             await callback.answer("❌ Gagal generate QRIS ke Midtrans.", show_alert=True)
             return
 
-        # Store the transaction in DB first (pending) so webhook can complete it
         from database.queries import catat_payment_event
         await catat_payment_event(trx_id, user_id, pkg['price'], "PENDING")
 
-        qr_url = result.get("qr_url") or result.get("qr_string")
-        if not qr_url:
-            await callback.answer("❌ QRIS URL tidak tersedia dari Midtrans.", show_alert=True)
+        # ✅ FIX: Prioritaskan qr_string (payload EMVCo 000201...)
+        qr_payload = result.get("qr_string") or result.get("qr_url")
+        if not qr_payload:
+            await callback.answer("❌ QRIS tidak tersedia dari Midtrans.", show_alert=True)
             return
 
-        # Generate QR code image from the QRIS string/URL
-        qr_img = qrcode.make(qr_url)
+        qr_img = qrcode.make(qr_payload)
         buf = io.BytesIO()
         qr_img.save(buf, format="PNG")
         buf.seek(0)
@@ -545,17 +528,16 @@ async def callback_pkg_vip30(callback: CallbackQuery):
             await callback.answer("❌ Gagal generate QRIS ke Midtrans.", show_alert=True)
             return
 
-        # Store the transaction in DB first (pending) so webhook can complete it
         from database.queries import catat_payment_event
         await catat_payment_event(trx_id, user_id, pkg['price'], "PENDING")
 
-        qr_url = result.get("qr_url") or result.get("qr_string")
-        if not qr_url:
-            await callback.answer("❌ QRIS URL tidak tersedia dari Midtrans.", show_alert=True)
+        # ✅ FIX: Prioritaskan qr_string (payload EMVCo 000201...)
+        qr_payload = result.get("qr_string") or result.get("qr_url")
+        if not qr_payload:
+            await callback.answer("❌ QRIS tidak tersedia dari Midtrans.", show_alert=True)
             return
 
-        # Generate QR code image from the QRIS string/URL
-        qr_img = qrcode.make(qr_url)
+        qr_img = qrcode.make(qr_payload)
         buf = io.BytesIO()
         qr_img.save(buf, format="PNG")
         buf.seek(0)
