@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 MIDTRANS_BASE_URL = (
     "https://api.midtrans.com"
     if MIDTRANS_IS_PRODUCTION
-    else "https://app.sandbox.midtrans.com"
+    else "https://api.sandbox.midtrans.com"
 )
 
 

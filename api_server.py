@@ -45,7 +45,7 @@ from services.ai import analisis_foto_makanan, analisis_teks_makanan, estimasi_k
 from services.pt_chat import proses_chat_pt_core
 from services.barcode_scanner import decode_barcode, get_product_from_openfoodfacts
 from services.pdf_generator import buat_laporan_pdf
-from config import WEBHOOK_SECRET, MIDTRANS_SERVER_KEY, ADMIN_ID
+from config import WEBHOOK_SECRET, MIDTRANS_SERVER_KEY, MIDTRANS_SIGNATURE_SECRET, ADMIN_ID
 from bot_instance import bot
 
 logger = logging.getLogger(__name__)
@@ -177,7 +177,8 @@ async def webhook_qris(request: Request):
             logger.warning(f"⚠️ Webhook: Field wajib tidak lengkap dari {client_ip}: {list(data.keys())}")
             raise HTTPException(status_code=400, detail="Missing required fields")
 
-        payload = f"{order_id}{status_code}{gross_amount}{MIDTRANS_SERVER_KEY}"
+        # ✅ FIX: Signature pakai MIDTRANS_SIGNATURE_SECRET (fallback ke MIDTRANS_SERVER_KEY)
+        payload = f"{order_id}{status_code}{gross_amount}{MIDTRANS_SIGNATURE_SECRET}"
         calculated = hashlib.sha512(payload.encode()).hexdigest()
 
         if not hmac.compare_digest(calculated, signature_key):
