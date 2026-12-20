@@ -45,7 +45,10 @@ from services.ai import analisis_foto_makanan, analisis_teks_makanan, estimasi_k
 from services.pt_chat import proses_chat_pt_core
 from services.barcode_scanner import decode_barcode, get_product_from_openfoodfacts
 from services.pdf_generator import buat_laporan_pdf
-from config import WEBHOOK_SECRET, MIDTRANS_SERVER_KEY, MIDTRANS_SIGNATURE_SECRET, ADMIN_ID
+from config import (
+    WEBHOOK_SECRET, MIDTRANS_SERVER_KEY, MIDTRANS_SIGNATURE_SECRET,
+    MIDTRANS_IS_PRODUCTION, ADMIN_ID
+)
 from bot_instance import bot
 
 logger = logging.getLogger(__name__)
@@ -177,11 +180,22 @@ async def webhook_qris(request: Request):
             logger.warning(f"⚠️ Webhook: Field wajib tidak lengkap dari {client_ip}: {list(data.keys())}")
             raise HTTPException(status_code=400, detail="Missing required fields")
 
-        # ✅ FIX: Signature pakai MIDTRANS_SIGNATURE_SECRET (fallback ke MIDTRANS_SERVER_KEY)
-        payload = f"{order_id}{status_code}{gross_amount}{MIDTRANS_SIGNATURE_SECRET}"
-        calculated = hashlib.sha512(payload.encode()).hexdigest()
+        # ✅ FIX: Coba verifikasi pakai Signature Secret Key ATAU Server Key
+        keys_to_try = []
+        if MIDTRANS_SIGNATURE_SECRET:
+            keys_to_try.append(MIDTRANS_SIGNATURE_SECRET)
+        if MIDTRANS_SERVER_KEY and MIDTRANS_SERVER_KEY not in keys_to_try:
+            keys_to_try.append(MIDTRANS_SERVER_KEY)
 
-        if not hmac.compare_digest(calculated, signature_key):
+        valid_sig = False
+        for key in keys_to_try:
+            payload = f"{order_id}{status_code}{gross_amount}{key}"
+            calculated = hashlib.sha512(payload.encode()).hexdigest()
+            if hmac.compare_digest(calculated, signature_key):
+                valid_sig = True
+                break
+
+        if not valid_sig:
             logger.warning(f"⚠️ Webhook: Signature tidak valid untuk order {order_id} dari {client_ip}")
             raise HTTPException(status_code=401, detail="Invalid Signature")
 
@@ -470,6 +484,9 @@ async def api_create_payment(request: Request):
 
 @app.post("/api/payment/check")
 async def api_check_payment(request: Request):
+    import base64
+    import httpx
+
     user_id = await get_vip_user(request)
     data = await request.json()
     order_id = data.get("order_id")
@@ -485,6 +502,29 @@ async def api_check_payment(request: Request):
 
     status = row['status'] if row else None
     amount = row['amount'] if row else 0
+
+    # ✅ FIX: Kalau DB belum SUCCESS, cek langsung ke Midtrans API
+    if status not in ("SUCCESS", "settlement", "capture"):
+        base_url = "https://api.midtrans.com" if MIDTRANS_IS_PRODUCTION else "https://api.sandbox.midtrans.com"
+        token = base64.b64encode(f"{MIDTRANS_SERVER_KEY}:".encode()).decode()
+        try:
+            async with httpx.AsyncClient(timeout=15) as client:
+                r = await client.get(
+                    f"{base_url}/v2/{order_id}/status",
+                    headers={"Authorization": f"Basic {token}", "Accept": "application/json"},
+                )
+            if r.status_code == 200:
+                mdata = r.json()
+                mstatus = str(mdata.get("transaction_status", "")).lower()
+                if mstatus in ("settlement", "capture"):
+                    status = "SUCCESS"
+                    if not amount:
+                        try:
+                            amount = int(float(mdata.get("gross_amount", 0)))
+                        except Exception:
+                            amount = 0
+        except Exception as e:
+            logger.warning(f"⚠️ check_payment fallback Midtrans error: {e}")
 
     if status in ("SUCCESS", "settlement", "capture"):
         pkg = None
