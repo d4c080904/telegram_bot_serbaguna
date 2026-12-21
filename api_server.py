@@ -4,9 +4,13 @@ import hmac
 import json
 import os
 import time
+import uuid
+import base64
 from collections import defaultdict
 from threading import Lock
 from urllib.parse import parse_qsl
+import httpx
+from aiogram.types import FSInputFile
 from fastapi import FastAPI, Request, HTTPException, UploadFile, File, Form
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -29,7 +33,7 @@ def check_webhook_rate_limit(ip: str) -> bool:
 
 from database.db import get_db
 from database.queries import (
-    catat_payment_event, aktifkan_premium, get_db as get_db_alias, cek_status_vip,
+    catat_payment_event, claim_payment_success, aktifkan_premium, get_db as get_db_alias, cek_status_vip,
     tambah_food_log, tambah_air, update_user_weight,
     get_history_makanan_hari_ini, hapus_food_log_by_id, get_unified_history,
     hapus_water_log_by_id, hapus_weight_log_by_id, hapus_workout_log_by_id,
@@ -102,16 +106,20 @@ def verify_telegram_data(init_data: str) -> dict:
         logger.error(f"Verify error: {e}")
         return None
 
-async def get_vip_user(request: Request):
+async def get_authenticated_user(request: Request) -> str:
+    """Validasi X-Telegram-Init-Data tanpa mewajibkan status VIP (untuk endpoint payment)."""
     init_data = request.headers.get("X-Telegram-Init-Data")
     if not init_data or len(init_data) < 10:
         raise HTTPException(status_code=401, detail="Unauthorized: Missing Telegram Init Data")
 
     user_data = verify_telegram_data(init_data)
-    if not user_data:
+    if not user_data or not user_data.get("id"):
         raise HTTPException(status_code=401, detail="Unauthorized: Invalid Telegram Data")
 
-    user_id = str(user_data.get("id"))
+    return str(user_data.get("id"))
+
+async def get_vip_user(request: Request) -> str:
+    user_id = await get_authenticated_user(request)
 
     if str(ADMIN_ID) and user_id == str(ADMIN_ID):
         return user_id
@@ -180,7 +188,7 @@ async def webhook_qris(request: Request):
             logger.warning(f"⚠️ Webhook: Field wajib tidak lengkap dari {client_ip}: {list(data.keys())}")
             raise HTTPException(status_code=400, detail="Missing required fields")
 
-        # ✅ FIX: Coba verifikasi pakai Signature Secret Key ATAU Server Key
+        # Verifikasi pakai Signature Secret Key ATAU Server Key
         keys_to_try = []
         if MIDTRANS_SIGNATURE_SECRET:
             keys_to_try.append(MIDTRANS_SIGNATURE_SECRET)
@@ -218,15 +226,22 @@ async def webhook_qris(request: Request):
             user_id = tx["user_id"]
 
         if transaction_status in ("settlement", "capture"):
+            claimed = await claim_payment_success(order_id, user_id, amount)
+            if not claimed:
+                logger.info(f"🔁 Webhook: Order {order_id} sudah diproses request lain, diabaikan")
+                return {"status": "ignored", "message": "Already processed"}
+
             pkg = None
+            pkg_type = "vip30"
             if amount == 25000:
                 pkg = await get_payment_package("vip14")
+                pkg_type = "vip14"
             elif amount in (49000, 50000):
                 pkg = await get_payment_package("vip30")
-            days = pkg["days_valid"] if pkg else 30
+                pkg_type = "vip30"
+            days = pkg["days_valid"] if pkg else (14 if amount == 25000 else 30)
 
-            await catat_payment_event(order_id, user_id, amount, "SUCCESS")
-            await aktifkan_premium(user_id, days=days)
+            await aktifkan_premium(user_id, days=days, package_type=pkg_type)
             logger.info(f"✅ VIP aktif {days} hari untuk user {user_id} (order {order_id}, amount {amount})")
             return {"status": "success", "message": f"VIP Activated ({days} days)"}
         else:
@@ -237,7 +252,7 @@ async def webhook_qris(request: Request):
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Webhook error: {e}")
+        logger.exception(f"Webhook error: {e}")
         raise HTTPException(status_code=500)
 
 @app.get("/api/chart_data")
@@ -335,15 +350,28 @@ async def api_meal_planner(request: Request):
 @app.post("/api/export_pdf")
 async def api_export_pdf(request: Request):
     user_id = await get_vip_user(request)
+    file_path = None
     try:
         file_path = await buat_laporan_pdf(user_id)
-        with open(file_path, "rb") as f:
-            await bot.send_document(chat_id=user_id, document=f, caption="📄 Berikut laporan GymMate lu bro!")
-        os.remove(file_path)
+        if not file_path or not os.path.exists(file_path):
+            raise HTTPException(status_code=500, detail="File PDF gagal dibuat")
+        await bot.send_document(
+            chat_id=user_id,
+            document=FSInputFile(file_path),
+            caption="📄 Berikut laporan GymMate lu bro!"
+        )
         return {"status": "success"}
     except HTTPException:
         raise
-    except Exception as e: raise HTTPException(status_code=500, detail="Gagal membuat/mengirim PDF")
+    except Exception as e:
+        logger.exception(f"api_export_pdf error untuk user {user_id}: {e}")
+        raise HTTPException(status_code=500, detail="Gagal membuat/mengirim PDF")
+    finally:
+        if file_path and os.path.exists(file_path):
+            try:
+                os.remove(file_path)
+            except Exception as cleanup_err:
+                logger.warning(f"Gagal hapus file PDF sementara {file_path}: {cleanup_err}")
 
 @app.post("/api/log_water")
 async def log_water(request: Request):
@@ -451,13 +479,13 @@ async def delete_log(request: Request, log_type: str, log_id: int):
 
 @app.get("/api/payment/packages")
 async def api_payment_packages(request: Request):
-    user_id = await get_vip_user(request)
+    await get_authenticated_user(request)
     packages = await list_payment_packages()
     return {"packages": packages}
 
 @app.post("/api/payment/create")
 async def api_create_payment(request: Request):
-    user_id = await get_vip_user(request)
+    user_id = await get_authenticated_user(request)
     data = await request.json()
     package_id = data.get("package_id", "vip30")
 
@@ -465,7 +493,6 @@ async def api_create_payment(request: Request):
     if not pkg:
         raise HTTPException(status_code=404, detail="Paket tidak ditemukan")
 
-    import uuid
     order_id = str(uuid.uuid4())[:8].upper()
 
     from services.payment import create_qris_transaction
@@ -484,10 +511,7 @@ async def api_create_payment(request: Request):
 
 @app.post("/api/payment/check")
 async def api_check_payment(request: Request):
-    import base64
-    import httpx
-
-    user_id = await get_vip_user(request)
+    user_id = await get_authenticated_user(request)
     data = await request.json()
     order_id = data.get("order_id")
 
@@ -500,41 +524,54 @@ async def api_check_payment(request: Request):
             order_id, user_id,
         )
 
-    status = row['status'] if row else None
-    amount = row['amount'] if row else 0
+    if not row:
+        raise HTTPException(status_code=404, detail="Order tidak ditemukan")
 
-    # ✅ FIX: Kalau DB belum SUCCESS, cek langsung ke Midtrans API
-    if status not in ("SUCCESS", "settlement", "capture"):
-        base_url = "https://api.midtrans.com" if MIDTRANS_IS_PRODUCTION else "https://api.sandbox.midtrans.com"
-        token = base64.b64encode(f"{MIDTRANS_SERVER_KEY}:".encode()).decode()
-        try:
-            async with httpx.AsyncClient(timeout=15) as client:
-                r = await client.get(
-                    f"{base_url}/v2/{order_id}/status",
-                    headers={"Authorization": f"Basic {token}", "Accept": "application/json"},
-                )
-            if r.status_code == 200:
-                mdata = r.json()
-                mstatus = str(mdata.get("transaction_status", "")).lower()
-                if mstatus in ("settlement", "capture"):
-                    status = "SUCCESS"
-                    if not amount:
-                        try:
-                            amount = int(float(mdata.get("gross_amount", 0)))
-                        except Exception:
-                            amount = 0
-        except Exception as e:
-            logger.warning(f"⚠️ check_payment fallback Midtrans error: {e}")
+    status = row['status']
+    amount = row['amount'] or 0
 
     if status in ("SUCCESS", "settlement", "capture"):
+        return {"status": "success", "message": "VIP sudah aktif"}
+
+    # Fallback cek langsung ke Midtrans API
+    base_url = "https://api.midtrans.com" if MIDTRANS_IS_PRODUCTION else "https://api.sandbox.midtrans.com"
+    token = base64.b64encode(f"{MIDTRANS_SERVER_KEY}:".encode()).decode()
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            r = await client.get(
+                f"{base_url}/v2/{order_id}/status",
+                headers={"Authorization": f"Basic {token}", "Accept": "application/json"},
+            )
+        if r.status_code == 200:
+            mdata = r.json()
+            mstatus = str(mdata.get("transaction_status", "")).lower()
+            if mstatus in ("settlement", "capture"):
+                status = "SUCCESS"
+                if not amount:
+                    try:
+                        amount = int(float(mdata.get("gross_amount", 0)))
+                    except Exception:
+                        amount = 0
+    except Exception as e:
+        logger.warning(f"⚠️ check_payment fallback Midtrans error: {e}")
+
+    if status == "SUCCESS":
+        claimed = await claim_payment_success(order_id, user_id, amount)
+        if not claimed:
+            return {"status": "success", "message": "VIP sudah aktif"}
+
         pkg = None
+        pkg_type = "vip30"
         if amount == 25000:
             pkg = await get_payment_package("vip14")
+            pkg_type = "vip14"
         elif amount in (49000, 50000):
             pkg = await get_payment_package("vip30")
-        days = pkg['days_valid'] if pkg else 30
-        await catat_payment_event(order_id, user_id, amount, "SUCCESS")
-        await aktifkan_premium(user_id, days=days)
+            pkg_type = "vip30"
+        days = pkg['days_valid'] if pkg else (14 if amount == 25000 else 30)
+
+        await aktifkan_premium(user_id, days=days, package_type=pkg_type)
+        logger.info(f"✅ VIP aktif via /api/payment/check: user {user_id}, order {order_id}, {days} hari")
         return {"status": "success", "message": f"VIP Activated ({days} days)"}
 
     return {"status": status or "PENDING", "message": "Menunggu pembayaran"}
