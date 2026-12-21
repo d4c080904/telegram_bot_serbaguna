@@ -378,7 +378,13 @@ async def get_daily_logs(user_id, tanggal_str):
 async def set_user_premium(user_id, days):
     try:
         async with await get_db() as conn:
-            await conn.execute('''UPDATE users SET premium_until = CURRENT_TIMESTAMP + ($1 || ' days')::interval WHERE user_id = $2''', str(days), str(user_id))
+            await conn.execute(
+                '''UPDATE users
+                   SET premium_until = CURRENT_TIMESTAMP + ($1 || ' days')::interval,
+                       expired_notified = FALSE
+                   WHERE user_id = $2''',
+                str(days), str(user_id)
+            )
             return True
     except Exception as e: logger.error(f"set_user_premium error: {e}"); return False
 
@@ -438,7 +444,8 @@ async def aktifkan_premium(user_id, days=30, package_type=None):
                        package_type = $2,
                        is_banned = FALSE,
                        banned_at = NULL,
-                       banned_reason = NULL
+                       banned_reason = NULL,
+                       expired_notified = FALSE
                    WHERE user_id = $3''',
                 str(int(days)), pkg_type, str(user_id)
             )
@@ -578,7 +585,17 @@ async def approve_user_access(user_id, days=1):
     """Admin approve manual (backward-compat). Set package_type='trial' agar auto-cleanup bekerja."""
     try:
         async with await get_db() as conn:
-            await conn.execute('''UPDATE users SET premium_until = CURRENT_TIMESTAMP + ($1 || ' days')::interval, package_type = 'trial', is_banned = FALSE, banned_at = NULL, banned_reason = NULL WHERE user_id = $2''', str(days), str(user_id))
+            await conn.execute(
+                '''UPDATE users
+                   SET premium_until = CURRENT_TIMESTAMP + ($1 || ' days')::interval,
+                       package_type = 'trial',
+                       is_banned = FALSE,
+                       banned_at = NULL,
+                       banned_reason = NULL,
+                       expired_notified = FALSE
+                   WHERE user_id = $2''',
+                str(days), str(user_id)
+            )
             return True
     except Exception as e: logger.error(f"approve_user_access error: {e}"); return False
 
@@ -588,12 +605,13 @@ async def activate_trial(user_id):
     try:
         async with await get_db() as conn:
             await conn.execute('''
-                INSERT INTO users (user_id, nama, umur, tinggi, gender, premium_until, package_type, is_banned)
-                VALUES ($1, NULL, NULL, NULL, NULL, CURRENT_TIMESTAMP + INTERVAL '1 day', 'trial', FALSE)
+                INSERT INTO users (user_id, nama, umur, tinggi, gender, premium_until, package_type, is_banned, expired_notified)
+                VALUES ($1, NULL, NULL, NULL, NULL, CURRENT_TIMESTAMP + INTERVAL '1 day', 'trial', FALSE, FALSE)
                 ON CONFLICT (user_id) DO UPDATE SET
                     premium_until = CURRENT_TIMESTAMP + INTERVAL '1 day',
                     package_type = 'trial',
-                    is_banned = FALSE
+                    is_banned = FALSE,
+                    expired_notified = FALSE
             ''', str(user_id))
             return True
     except Exception as e: logger.error(f"activate_trial error: {e}"); return False
@@ -759,7 +777,16 @@ async def admin_kick_user(user_id, reason="Melanggar aturan / Tidak bayar"):
 async def admin_unban_user(user_id, days=30):
     try:
         async with await get_db() as conn:
-            await conn.execute('''UPDATE users SET is_banned = FALSE, banned_at = NULL, banned_reason = NULL, premium_until = CURRENT_TIMESTAMP + ($1 || ' days')::interval WHERE user_id = $2''', str(days), str(user_id))
+            await conn.execute(
+                '''UPDATE users
+                   SET is_banned = FALSE,
+                       banned_at = NULL,
+                       banned_reason = NULL,
+                       premium_until = CURRENT_TIMESTAMP + ($1 || ' days')::interval,
+                       expired_notified = FALSE
+                   WHERE user_id = $2''',
+                str(days), str(user_id)
+            )
             return True
     except Exception as e: logger.error(f"admin_unban_user error: {e}"); return False
 

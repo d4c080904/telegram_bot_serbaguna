@@ -572,7 +572,6 @@ async def callback_menu_help(callback: CallbackQuery):
 async def callback_pkg_trial(callback: CallbackQuery):
     """User pilih Trial 1 Hari Gratis - Auto activate (anti-bandel: 1x per user)"""
     try:
-        await callback.answer()
         user_id = str(callback.from_user.id)
 
         existing_pkg = await get_user_package_type(user_id)
@@ -590,6 +589,8 @@ async def callback_pkg_trial(callback: CallbackQuery):
         if not success:
             await callback.answer("❌ Gagal mengaktifkan trial. Coba lagi nanti.", show_alert=True)
             return
+
+        await callback.answer("🎉 Trial 1 Hari aktif!")
 
         from database.queries import record_trial_claim
         await record_trial_claim(user_id, ip=None, fingerprint=None)
@@ -616,7 +617,10 @@ async def callback_pkg_trial(callback: CallbackQuery):
 
     except Exception as e:
         logger.error(f"[pkg_trial] error: {e}")
-        await callback.answer("❌ Terjadi kesalahan.", show_alert=True)
+        try:
+            await callback.answer("❌ Terjadi kesalahan.", show_alert=True)
+        except Exception:
+            pass
 
 
 @router.callback_query(F.data == "pkg_vip14")
