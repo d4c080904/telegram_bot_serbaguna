@@ -8,6 +8,7 @@ from database.queries import (
     set_user_premium,
     auto_clean_expired_trials,
     get_user_reminder_times,
+    list_payment_packages,
 )
 from bot_instance import bot
 from aiogram.utils.keyboard import InlineKeyboardBuilder
@@ -80,8 +81,78 @@ async def send_reminder(context="malam"):
             logger.error(f"Gagal kirim reminder ke {user_id}: {e}")
 
 
+async def check_and_notify_expired_users():
+    """Kirim notifikasi 1x ke user yang masa Trial/VIP-nya baru saja habis."""
+    try:
+        async with await get_db() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT user_id, package_type
+                FROM users
+                WHERE premium_until IS NOT NULL
+                  AND premium_until <= CURRENT_TIMESTAMP
+                  AND is_banned = FALSE
+                  AND COALESCE(expired_notified, FALSE) = FALSE
+                """
+            )
+            if not rows:
+                return
+
+        packages = await list_payment_packages()
+        vip14 = next((p for p in packages if p["package_id"] == "vip14"), None)
+        vip30 = next((p for p in packages if p["package_id"] == "vip30"), None)
+
+        builder = InlineKeyboardBuilder()
+        if vip14:
+            builder.button(text=f"⚡ VIP 14 Hari - Rp {vip14['price']:,}", callback_data="pay_vip14")
+        else:
+            builder.button(text="⚡ VIP 14 Hari", callback_data="pay_vip14")
+        if vip30:
+            builder.button(text=f"👑 VIP 30 Hari - Rp {vip30['price']:,}", callback_data="pay_vip30")
+        else:
+            builder.button(text="👑 VIP 30 Hari", callback_data="pay_vip30")
+        builder.adjust(1)
+        markup = builder.as_markup()
+
+        for row in rows:
+            user_id = str(row["user_id"])
+            pkg_type = row["package_type"] or ""
+            try:
+                async with await get_db() as conn:
+                    await conn.execute(
+                        "UPDATE users SET expired_notified = TRUE WHERE user_id = $1",
+                        user_id,
+                    )
+
+                if pkg_type == "trial":
+                    teks = (
+                        "⏰ <b>MASA TRIAL 1 HARI LU UDAH HABIS!</b>\n\n"
+                        "Makasih udah nyobain GymMate bro! 💪\n"
+                        "Data progres lu tetap aman disimpan selama <b>3 hari ke depan</b>.\n\n"
+                        "Mau lanjut pakai semua fitur VIP tanpa batas? Pilih paket perpanjangan di bawah:"
+                    )
+                else:
+                    teks = (
+                        "⏰ <b>MASA AKTIF VIP LU UDAH HABIS!</b>\n\n"
+                        "Langganan VIP GymMate lu baru aja berakhir.\n"
+                        "Perpanjang sekarang biar streak 🔥 dan progres gym lu tetap lanjut:"
+                    )
+
+                await bot.send_message(
+                    chat_id=user_id,
+                    text=teks,
+                    parse_mode="HTML",
+                    reply_markup=markup,
+                )
+                logger.info(f"📩 Notif expired ({pkg_type or 'vip'}) terkirim ke user {user_id}")
+            except Exception as e:
+                logger.error(f"Gagal kirim notif expired ke {user_id}: {e}")
+    except Exception as e:
+        logger.error(f"check_and_notify_expired_users error: {e}")
+
+
 async def check_and_send_custom_reminders():
-    """Cek setiap menit (WIB) dan kirim pengingat hanya ke user yang jadwal custom-nya cocok."""
+    """Cek setiap menit (WIB): kirim pengingat custom + cek user yang baru expired."""
     now_hhmm = datetime.now(WIB).strftime("%H:%M")
     users = await get_users_for_custom_reminder()
 
@@ -120,6 +191,9 @@ async def check_and_send_custom_reminders():
         except Exception as e:
             logger.error(f"Gagal kirim custom reminder ke {user_id}: {e}")
 
+    # Sekalian cek user yang masa aktif Trial/VIP-nya baru saja habis
+    await check_and_notify_expired_users()
+
 
 async def auto_cut_vip_expired():
     """Auto-cut masa aktif VIP yang sudah lewat tanggal setiap hari pukul 00:05 WIB."""
@@ -151,7 +225,7 @@ async def run_auto_cleanup_trials():
 
 
 def start_scheduler():
-    # Cek custom reminder tiap menit dalam timezone WIB (Asia/Jakarta)
+    # Cek custom reminder + notif expired tiap menit dalam timezone WIB (Asia/Jakarta)
     scheduler.add_job(
         check_and_send_custom_reminders,
         CronTrigger(minute="*", timezone=WIB),
@@ -178,5 +252,5 @@ def start_scheduler():
 
     scheduler.start()
     logger.info(
-        f"✅ Scheduler WIB ({WIB}) aktif: Custom Reminder per-menit, Auto-cut VIP (00:05 WIB), Auto-cleanup Trial (03:00 WIB)"
+        f"✅ Scheduler WIB ({WIB}) aktif: Custom Reminder & Expired Notif per-menit, Auto-cut VIP (00:05 WIB), Auto-cleanup Trial (03:00 WIB)"
     )
