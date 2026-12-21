@@ -11,41 +11,47 @@ logger = logging.getLogger(__name__)
 
 MODEL_GROQ_LIST = []
 
-# TAMBAHIN FALLBACK MODEL VISION LEBIH BANYAK
+# Prioritaskan qwen/qwen3.8-27b (hapus meta-llama/llama-4-scout yang 404)
 MODEL_VISION_LIST = [
-    "meta-llama/llama-4-scout-17b-16e-instruct",
     "qwen/qwen3.8-27b",
     "meta-llama/llama-3.2-11b-vision-preview",
     "meta-llama/llama-3.2-90b-vision-preview"
 ]
 
+
+def get_groq_models():
+    """Getter dinamis agar modul lain selalu dapat daftar model Groq yang sudah terisi."""
+    return list(MODEL_GROQ_LIST) if MODEL_GROQ_LIST else ["openai/gpt-oss-20b"]
+
+
 async def init_models():
-    global MODEL_GROQ_LIST
     print("Mengecek daftar model Groq...")
     try:
         daftar_model = await groq_client.models.list()
         semua_model = [m.id for m in daftar_model.data if "whisper" not in m.id and "guard" not in m.id and "orpheus" not in m.id and "tts" not in m.id]
         fallback_models = ["openai/gpt-oss-20b", "openai/gpt-oss-120b"]
-        MODEL_GROQ_LIST = []
+        hasil_urut = []
         for prioritas in PRIORITAS_MODEL:
             if prioritas in semua_model:
-                MODEL_GROQ_LIST.append(prioritas)
+                hasil_urut.append(prioritas)
                 semua_model.remove(prioritas)
-        MODEL_GROQ_LIST.extend(semua_model)
-        if not MODEL_GROQ_LIST:
-            MODEL_GROQ_LIST = fallback_models
+        hasil_urut.extend(semua_model)
+        if not hasil_urut:
+            hasil_urut = fallback_models
+        MODEL_GROQ_LIST.clear()
+        MODEL_GROQ_LIST.extend(hasil_urut)
         logger.info(f"✅ {len(MODEL_GROQ_LIST)} model Groq siap")
         logger.info(f"🥇 Model utama: {MODEL_GROQ_LIST[0]}")
     except Exception as e:
         logger.warning(f"Gagal ambil model Groq: {e}")
-        MODEL_GROQ_LIST = ["openai/gpt-oss-20b"]
+        MODEL_GROQ_LIST.clear()
+        MODEL_GROQ_LIST.extend(["openai/gpt-oss-20b"])
 
 async def analisis_gym_noob(umur, berat, tinggi):
     bmi = hitung_bmi(berat, tinggi); kategori = kategori_bmi(bmi)
     system_prompt = "Kamu adalah personal trainer berpengalaman yang ramah. Klien kamu BARU MULAI gym, jelaskan sederhana & gaul. WAJIB pakai bahasa Indonesia (bukan Melayu). JANGAN pakai markdown, tulis teks polos. JANGAN mengulang kata yang sama berkali-kali. Berhenti jika sudah selesai."
     user_prompt = f"Data Klien: {umur}th, {berat}kg, {tinggi}cm, BMI: {bmi} ({kategori}). Kasih panduan: 1. Ringkasan kondisi. 2. Program minggu 1. 3. Tips makan. 4. 3 kesalahan pemula. 5. Motivasi. Max 500 kata."
-    model_prioritas = MODEL_GROQ_LIST if MODEL_GROQ_LIST else ["openai/gpt-oss-20b"]
-    for model_name in model_prioritas:
+    for model_name in get_groq_models():
         try:
             response = await groq_client.chat.completions.create(
                 messages=[{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}], 
@@ -74,8 +80,7 @@ async def analisis_gym_pro(data):
         f"Kasih analisis advanced: 1. Analisis komposisi. 2. Split program. 3. Kalori & makro. "
         f"4. Saran periodization. 5. Weak point. 6. Suplemen. Maksimal 700 kata, tulis santai tapi teknis."
     )
-    model_prioritas = MODEL_GROQ_LIST if MODEL_GROQ_LIST else ["openai/gpt-oss-20b"]
-    for model_name in model_prioritas:
+    for model_name in get_groq_models():
         try:
             response = await groq_client.chat.completions.create(
                 messages=[{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
@@ -88,8 +93,7 @@ async def analisis_gym_pro(data):
 
 async def rekomendasi_makanan(sisa_kalori, sisa_protein, sisa_karbo, sisa_lemak, target_user):
     prompt = f"Kamu adalah Chef & Ahli Gizi. Target: {target_user}. Sisa kalori: {sisa_kalori} kcal. Protein kurang: {sisa_protein}g. Kasih 1 resep yang kalorinya < sisa kalori, tinggi protein, bahan lokal. Teks polos + emoji. Max 150 kata."
-    model_prioritas = MODEL_GROQ_LIST if MODEL_GROQ_LIST else ["openai/gpt-oss-20b"]
-    for model_name in model_prioritas:
+    for model_name in get_groq_models():
         try:
             response = await groq_client.chat.completions.create(
                 messages=[{"role": "user", "content": prompt}],
@@ -194,8 +198,7 @@ async def proses_voice_note(teks):
     - Jika user mencatat latihan gym/olahraga, isi `gym_data`. Kosongkan `food_data`.
     - Jika user cuma ngobrol atau nanya hal di luar gym/makanan, kosongkan KEDUANYA (set null).
     """
-    model_prioritas = MODEL_GROQ_LIST if MODEL_GROQ_LIST else ["openai/gpt-oss-20b"]
-    for model_name in model_prioritas:
+    for model_name in get_groq_models():
         try:
             response = await groq_client.chat.completions.create(
                 messages=[{"role": "user", "content": prompt}],
@@ -229,9 +232,8 @@ async def chat_dengan_pt(user_id, pesan_baru):
     )
     
     messages = [{"role": "system", "content": system_prompt}] + history + [{"role": "user", "content": pesan_baru}]
-    model_prioritas = MODEL_GROQ_LIST if MODEL_GROQ_LIST else ["openai/gpt-oss-20b"]
     
-    for model_name in model_prioritas:
+    for model_name in get_groq_models():
         try:
             response = await groq_client.chat.completions.create(
                 messages=messages, model=model_name, temperature=0.3, max_tokens=800, frequency_penalty=0.5, presence_penalty=0.5
@@ -260,8 +262,7 @@ async def analisis_teks_makanan(teks):
       "gula": number
     }}
     """
-    model_prioritas = MODEL_GROQ_LIST if MODEL_GROQ_LIST else ["openai/gpt-oss-20b"]
-    for model_name in model_prioritas:
+    for model_name in get_groq_models():
         try:
             response = await groq_client.chat.completions.create(
                 messages=[{"role": "user", "content": prompt}],
@@ -285,8 +286,7 @@ async def estimasi_kalori_olahraga(teks_olahraga, berat_badan):
       "kalori_terbakar": number
     }}
     """
-    model_prioritas = MODEL_GROQ_LIST if MODEL_GROQ_LIST else ["openai/gpt-oss-20b"]
-    for model_name in model_prioritas:
+    for model_name in get_groq_models():
         try:
             response = await groq_client.chat.completions.create(
                 messages=[{"role": "user", "content": prompt}],

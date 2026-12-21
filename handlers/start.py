@@ -1,4 +1,5 @@
 import logging
+import re
 from aiogram import Router, F
 from aiogram.filters import Command
 from aiogram.types import Message, CallbackQuery
@@ -14,10 +15,12 @@ from database.queries import (
     get_user_profile, save_user_profile, get_total_air_hari_ini, get_berat_terakhir,
     set_chat_mode, cek_status_vip, get_statistik_user, get_user_full_stats,
     get_user_streak, toggle_reminder, get_total_makro_hari_ini,
-    list_payment_packages, activate_trial, get_user_package_type
+    list_payment_packages, activate_trial, get_user_package_type,
+    get_user_reminder_times, set_user_reminder_times,
+    save_wizard_state, delete_wizard_state
 )
 from database.db import get_db
-from config import ADMIN_ID, WEBAPP_URL  # ✅ FIX: ambil WEBAPP_URL dari config/.env
+from config import ADMIN_ID, WEBAPP_URL
 
 logger = logging.getLogger(__name__)
 router = Router()
@@ -47,6 +50,49 @@ async def buat_ringkasan_dashboard(user_id):
         f"🍽️ Kalori Harian: <b>{total_kalori}</b> kcal\n"
     )
 
+
+async def _build_custom_reminder_menu(user_id: str):
+    """Susun teks & keyboard menu Pengingat Custom (WIB)."""
+    times = await get_user_reminder_times(user_id) or {
+        "pagi": "08:00",
+        "siang": "13:00",
+        "malam": "20:00",
+    }
+    enabled = True
+    try:
+        async with await get_db() as conn:
+            row = await conn.fetchrow(
+                "SELECT reminder_enabled FROM users WHERE user_id = $1",
+                str(user_id),
+            )
+            if row is not None and row["reminder_enabled"] is not None:
+                enabled = bool(row["reminder_enabled"])
+    except Exception as e:
+        logger.warning(f"Gagal baca reminder_enabled user {user_id}: {e}")
+
+    status_str = "✅ <b>AKTIF</b>" if enabled else "🔕 <b>NONAKTIF</b>"
+    toggle_label = "🔕 Matikan Pengingat" if enabled else "🔔 Nyalakan Pengingat"
+
+    teks = (
+        "🕰️ <b>PENGINGAT CUSTOM (WIB)</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"Status: {status_str}\n\n"
+        f"🌅 Pagi (Sarapan): <b>{times['pagi']} WIB</b>\n"
+        f"☀️ Siang (Makan Siang): <b>{times['siang']} WIB</b>\n"
+        f"🌙 Malam (Closing): <b>{times['malam']} WIB</b>\n\n"
+        "<i>Pilih jadwal yang mau lu ubah di bawah:</i>"
+    )
+
+    builder = InlineKeyboardBuilder()
+    builder.button(text=f"🌅 Ganti Pagi ({times['pagi']})", callback_data="set_reminder_pagi")
+    builder.button(text=f"☀️ Ganti Siang ({times['siang']})", callback_data="set_reminder_siang")
+    builder.button(text=f"🌙 Ganti Malam ({times['malam']})", callback_data="set_reminder_malam")
+    builder.button(text=toggle_label, callback_data="toggle_reminder_btn")
+    builder.button(text="🔙 Kembali ke Menu Utama", callback_data="menu_utama")
+    builder.adjust(1)
+    return teks, builder.as_markup()
+
+
 @router.message(Command("start", "menu"))
 async def kirim_sambutan(message: Message, state: FSMContext):
     try:
@@ -55,6 +101,7 @@ async def kirim_sambutan(message: Message, state: FSMContext):
         user_id = str(message.from_user.id)
         await set_chat_mode(user_id, False)
         await clear_gym_wizard(user_id)
+        await delete_wizard_state(user_id, "custom_reminder")
 
         is_admin = (user_id == str(ADMIN_ID))
 
@@ -118,6 +165,7 @@ async def kirim_sambutan(message: Message, state: FSMContext):
     except Exception as e:
         logger.error(f"[start] error: {e}")
 
+
 @router.message(Command("help"))
 async def cmd_help(message: Message):
     try:
@@ -153,24 +201,145 @@ async def cmd_help(message: Message):
     except Exception as e:
         logger.error(f"[cmd_help] error: {e}")
 
+
 @router.message(Command("reminder"))
 async def cmd_reminder(message: Message):
     try:
-        status = await toggle_reminder(str(message.from_user.id))
-        if status:
-            await message.answer(
-                "✅ Pengingat harian <b>DINYALAKAN</b>.\n\n"
-                "Bot bakal ngingetin lu tiap:\n"
-                "🌅 08:00 (Sarapan)\n"
-                "☀️ 13:00 (Makan Siang)\n"
-                "🌙 20:00 (Makan Malam / Closing)\n\n"
-                "<i>(Kalau lu udah log makanan dalam 4 jam terakhir, bot bakal diem biar gak spam).</i>",
-                parse_mode="HTML"
-            )
-        else:
-            await message.answer("🔕 Pengingat harian <b>DIMATIKAN</b>. Lu gak bakal diganggu lagi.", parse_mode="HTML")
+        user_id = str(message.from_user.id)
+        teks, markup = await _build_custom_reminder_menu(user_id)
+        await message.answer(teks, parse_mode="HTML", reply_markup=markup)
     except Exception as e:
         logger.error(f"[cmd_reminder] error: {e}")
+
+
+# ==========================================
+# --- CUSTOM REMINDER HANDLERS (WIB) ---
+# ==========================================
+
+@router.callback_query(F.data.in_({"menu_reminder", "menu_custom_reminder", "custom_reminder", "pengingat_custom"}))
+async def callback_menu_reminder(callback: CallbackQuery):
+    try:
+        await callback.answer()
+        user_id = str(callback.from_user.id)
+        await delete_wizard_state(user_id, "custom_reminder")
+        teks, markup = await _build_custom_reminder_menu(user_id)
+        try:
+            await callback.message.edit_text(teks, parse_mode="HTML", reply_markup=markup)
+        except Exception:
+            await callback.message.answer(teks, parse_mode="HTML", reply_markup=markup)
+    except Exception as e:
+        logger.error(f"[callback_menu_reminder] error: {e}")
+
+
+@router.callback_query(F.data == "toggle_reminder_btn")
+async def callback_toggle_reminder(callback: CallbackQuery):
+    try:
+        user_id = str(callback.from_user.id)
+        new_status = await toggle_reminder(user_id)
+        await callback.answer("✅ Pengingat dinyalakan!" if new_status else "🔕 Pengingat dimatikan!")
+        teks, markup = await _build_custom_reminder_menu(user_id)
+        try:
+            await callback.message.edit_text(teks, parse_mode="HTML", reply_markup=markup)
+        except Exception:
+            await callback.message.answer(teks, parse_mode="HTML", reply_markup=markup)
+    except Exception as e:
+        logger.error(f"[callback_toggle_reminder] error: {e}")
+
+
+@router.callback_query(F.data.in_({"set_reminder_pagi", "set_reminder_siang", "set_reminder_malam"}))
+async def callback_set_reminder_time(callback: CallbackQuery):
+    try:
+        await callback.answer()
+        user_id = str(callback.from_user.id)
+        context = callback.data.replace("set_reminder_", "")
+        label_map = {"pagi": "🌅 Pagi", "siang": "☀️ Siang", "malam": "🌙 Malam"}
+        contoh_map = {"pagi": "07:30", "siang": "12:30", "malam": "20:30"}
+
+        await save_wizard_state(user_id, "custom_reminder", "input_time", {"context": context})
+
+        builder = InlineKeyboardBuilder()
+        builder.button(text="❌ Batal", callback_data="cancel_reminder_wizard")
+        builder.adjust(1)
+
+        teks = (
+            f"🕰️ <b>ATUR WAKTU PENGINGAT {label_map.get(context, context).upper()}</b>\n\n"
+            f"Ketik jam baru dalam format <b>HH:MM (WIB)</b>.\n"
+            f"Contoh: <code>{contoh_map.get(context, '08:00')}</code>\n\n"
+            "<i>Ketik /cancel atau pencet tombol Batal di bawah kalau gak jadi.</i>"
+        )
+        await callback.message.answer(teks, parse_mode="HTML", reply_markup=builder.as_markup())
+    except Exception as e:
+        logger.error(f"[callback_set_reminder_time] error: {e}")
+        await callback.answer("❌ Gagal membuka pengaturan waktu.", show_alert=True)
+
+
+@router.callback_query(F.data == "cancel_reminder_wizard")
+async def callback_cancel_reminder_wizard(callback: CallbackQuery):
+    try:
+        await callback.answer("Dibatalkan")
+        user_id = str(callback.from_user.id)
+        await delete_wizard_state(user_id, "custom_reminder")
+        teks, markup = await _build_custom_reminder_menu(user_id)
+        try:
+            await callback.message.edit_text(teks, parse_mode="HTML", reply_markup=markup)
+        except Exception:
+            await callback.message.answer(teks, parse_mode="HTML", reply_markup=markup)
+    except Exception as e:
+        logger.error(f"[callback_cancel_reminder_wizard] error: {e}")
+
+
+async def proses_custom_reminder_wizard(message: Message, wizard: dict):
+    """Dipanggil dari handlers/router.py saat user sedang input jam custom reminder."""
+    user_id = str(message.from_user.id)
+    teks = message.text.strip().replace(".", ":")
+    context = (wizard.get("data") or {}).get("context", "pagi")
+
+    match = re.fullmatch(r"(\d{1,2}):(\d{2})", teks)
+    if not match:
+        await message.reply(
+            "❌ Format jam salah bro.\n\n"
+            "Ketik dengan format <b>HH:MM</b> (WIB), contoh: <code>07:30</code> atau <code>20:00</code>.\n"
+            "<i>Atau ketik /cancel untuk batal.</i>",
+            parse_mode="HTML",
+        )
+        return
+
+    jam = int(match.group(1))
+    menit = int(match.group(2))
+    if not (0 <= jam <= 23 and 0 <= menit <= 59):
+        await message.reply(
+            "❌ Jam harus antara <b>00:00</b> sampai <b>23:59</b> WIB ya bro.",
+            parse_mode="HTML",
+        )
+        return
+
+    waktu_rapi = f"{jam:02d}:{menit:02d}"
+
+    if context == "pagi":
+        ok = await set_user_reminder_times(user_id, waktu_pagi=waktu_rapi)
+    elif context == "siang":
+        ok = await set_user_reminder_times(user_id, waktu_siang=waktu_rapi)
+    else:
+        ok = await set_user_reminder_times(user_id, waktu_malam=waktu_rapi)
+
+    await delete_wizard_state(user_id, "custom_reminder")
+
+    if not ok:
+        await message.reply("❌ Gagal menyimpan waktu pengingat. Coba lagi nanti ya.")
+        return
+
+    label_map = {"pagi": "🌅 Pagi", "siang": "☀️ Siang", "malam": "🌙 Malam"}
+    builder = InlineKeyboardBuilder()
+    builder.button(text="🕰️ Lihat Semua Jadwal", callback_data="menu_reminder")
+    builder.button(text="🔙 Menu Utama", callback_data="menu_utama")
+    builder.adjust(1)
+
+    await message.reply(
+        f"✅ Jadwal pengingat <b>{label_map.get(context, context)}</b> berhasil diubah jadi <b>{waktu_rapi} WIB</b>!",
+        parse_mode="HTML",
+        reply_markup=builder.as_markup(),
+    )
+
 
 async def proses_onboarding(message: Message, wizard: dict):
     user_id = str(message.from_user.id)
@@ -209,6 +378,7 @@ async def proses_onboarding(message: Message, wizard: dict):
             await message.answer("Terakhir nih, jenis kelamin lu apa? Pencet tombol di bawah ya 👇", reply_markup=buat_tombol_gender())
         except ValueError:
             await message.answer("Tolong ketik angka aja ya.")
+
 
 @router.callback_query(F.data.startswith("onboard_gender_"))
 async def callback_gender(callback: CallbackQuery):
@@ -250,6 +420,7 @@ async def callback_gender(callback: CallbackQuery):
     except Exception as e:
         logger.error(f"[callback_gender] error: {e}")
 
+
 @router.callback_query(F.data == "menu_utama")
 async def callback_menu_utama(callback: CallbackQuery, state: FSMContext):
     try:
@@ -258,6 +429,7 @@ async def callback_menu_utama(callback: CallbackQuery, state: FSMContext):
         user_id = str(callback.from_user.id)
         await set_chat_mode(user_id, False)
         await clear_gym_wizard(user_id)
+        await delete_wizard_state(user_id, "custom_reminder")
 
         user = await get_user_profile(user_id)
         nama = user['nama'] if user else "Bro"
@@ -277,6 +449,7 @@ async def callback_menu_utama(callback: CallbackQuery, state: FSMContext):
     except Exception as e:
         logger.error(f"[menu_utama] error: {e}")
 
+
 @router.message(Command("stats"))
 async def cmd_stats(message: Message):
     try:
@@ -294,6 +467,7 @@ async def cmd_stats(message: Message):
         await message.answer(teks, parse_mode="HTML", reply_markup=tombol_kembali())
     except Exception as e:
         logger.error(f"[cmd_stats] error: {e}")
+
 
 @router.message(Command("myprogress"))
 async def cmd_myprogress(message: Message):
@@ -330,13 +504,18 @@ async def cmd_myprogress(message: Message):
         logger.error(f"[cmd_myprogress] error: {e}")
         await message.answer("❌ Gagal ambil data progres. Coba lagi nanti.")
 
+
 @router.message(Command("cancel"))
 async def cmd_cancel(message: Message, state: FSMContext):
     try:
+        user_id = str(message.from_user.id)
         await state.clear()
+        await clear_gym_wizard(user_id)
+        await delete_wizard_state(user_id, "custom_reminder")
         await message.answer("✅ Aksi berhasil dibatalkan.\nKetik /start atau klik tombol di bawah untuk kembali ke menu utama.", reply_markup=tombol_kembali())
     except Exception as e:
         logger.error(f"[cmd_cancel] error: {e}")
+
 
 @router.callback_query(F.data == "menu_stats")
 async def callback_menu_stats(callback: CallbackQuery):
@@ -355,6 +534,7 @@ async def callback_menu_stats(callback: CallbackQuery):
         try: await callback.message.edit_text(teks, parse_mode="HTML", reply_markup=tombol_kembali())
         except Exception: await callback.message.answer(teks, parse_mode="HTML", reply_markup=tombol_kembali())
     except Exception as e: logger.error(f"[menu_stats] error: {e}")
+
 
 @router.callback_query(F.data == "menu_help")
 async def callback_menu_help(callback: CallbackQuery):
@@ -465,7 +645,6 @@ async def callback_pkg_vip14(callback: CallbackQuery):
         from database.queries import catat_payment_event
         await catat_payment_event(trx_id, user_id, pkg['price'], "PENDING")
 
-        # ✅ FIX: Prioritaskan qr_string (payload EMVCo 000201...)
         qr_payload = result.get("qr_string") or result.get("qr_url")
         if not qr_payload:
             await callback.answer("❌ QRIS tidak tersedia dari Midtrans.", show_alert=True)
@@ -483,7 +662,6 @@ async def callback_pkg_vip14(callback: CallbackQuery):
             "Silakan scan QR code di bawah untuk membayar.\n"
             "Setelah selesai, bot akan mengaktifkan VIP otomatis."
         )
-        from aiogram.utils.keyboard import InlineKeyboardBuilder
         builder = InlineKeyboardBuilder()
         builder.button(text="🔄 Cek Status Pembayaran", callback_data=f"check_status_{trx_id}")
         builder.button(text="🔙 Kembali ke Menu Paket", callback_data="menu_utama")
@@ -531,7 +709,6 @@ async def callback_pkg_vip30(callback: CallbackQuery):
         from database.queries import catat_payment_event
         await catat_payment_event(trx_id, user_id, pkg['price'], "PENDING")
 
-        # ✅ FIX: Prioritaskan qr_string (payload EMVCo 000201...)
         qr_payload = result.get("qr_string") or result.get("qr_url")
         if not qr_payload:
             await callback.answer("❌ QRIS tidak tersedia dari Midtrans.", show_alert=True)
@@ -549,7 +726,6 @@ async def callback_pkg_vip30(callback: CallbackQuery):
             "Silakan scan QR code di bawah untuk membayar.\n"
             "Setelah selesai, bot akan mengaktifkan VIP otomatis."
         )
-        from aiogram.utils.keyboard import InlineKeyboardBuilder
         builder = InlineKeyboardBuilder()
         builder.button(text="🔄 Cek Status Pembayaran", callback_data=f"check_status_{trx_id}")
         builder.button(text="🔙 Kembali ke Menu Paket", callback_data="menu_utama")

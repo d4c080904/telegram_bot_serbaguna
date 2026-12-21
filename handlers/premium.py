@@ -7,9 +7,10 @@ import httpx
 from aiogram import Router, F
 from aiogram.types import CallbackQuery, BufferedInputFile
 from aiogram.utils.keyboard import InlineKeyboardBuilder
+from database.db import get_db
 from database.queries import (
-    get_user_premium_status, catat_payment_event, aktifkan_premium,
-    list_payment_packages, get_payment_package
+    get_user_premium_status, catat_payment_event, claim_payment_success,
+    aktifkan_premium, list_payment_packages, get_payment_package
 )
 from services.payment import create_qris_transaction
 from config import MIDTRANS_SERVER_KEY, MIDTRANS_IS_PRODUCTION
@@ -183,65 +184,80 @@ async def callback_check_status(callback: CallbackQuery):
         trx_id = callback.data.replace("check_status_", "")
         user_id = str(callback.from_user.id)
 
-        is_premium, expired_at = await get_user_premium_status(user_id)
+        # Cek di DB payment_events (wajib cocok user_id pemilik order)
+        async with (await get_db()) as conn:
+            row = await conn.fetchrow(
+                "SELECT status, amount FROM payment_events WHERE transaction_id = $1 AND user_id = $2",
+                trx_id, user_id,
+            )
 
-        if is_premium:
+        if not row:
             builder = InlineKeyboardBuilder()
             builder.button(text="🔙 Kembali", callback_data="menu_utama")
             await safe_edit_message(
                 callback,
-                f"✅ <b>PEMBAYARAN TERVERIFIKASI!</b>\n\n"
-                f"Akun lu sekarang Premium hingga <b>{expired_at.strftime('%d %B %Y')}</b>. 🔥",
+                "❌ <b>Order tidak ditemukan</b> untuk akun lu.",
                 reply_markup=builder.as_markup(),
             )
             return
 
-        # Cek di DB payment_events
-        from database.db import get_db
-        async with (await get_db()) as conn:
-            row = await conn.fetchrow(
-                "SELECT status, amount FROM payment_events WHERE transaction_id = $1",
-                trx_id,
-            )
-        status = row['status'] if row else None
-        amount = row['amount'] if row else 0
+        status = row['status']
+        amount = row['amount'] or 0
 
-        # ✅ FIX: Kalau DB masih PENDING, cek langsung ke Midtrans API
-        if status not in ("SUCCESS", "settlement", "capture"):
-            base_url = "https://api.midtrans.com" if MIDTRANS_IS_PRODUCTION else "https://api.sandbox.midtrans.com"
-            token = base64.b64encode(f"{MIDTRANS_SERVER_KEY}:".encode()).decode()
-            try:
-                async with httpx.AsyncClient(timeout=15) as client:
-                    r = await client.get(
-                        f"{base_url}/v2/{trx_id}/status",
-                        headers={"Authorization": f"Basic {token}", "Accept": "application/json"},
-                    )
-                if r.status_code == 200:
-                    mdata = r.json()
-                    mstatus = str(mdata.get("transaction_status", "")).lower()
-                    logger.info(f"🔍 Midtrans status {trx_id}: {mstatus}")
-                    if mstatus in ("settlement", "capture"):
-                        status = "SUCCESS"
-                        if not amount:
-                            try:
-                                amount = int(float(mdata.get("gross_amount", 0)))
-                            except Exception:
-                                amount = 0
-            except Exception as e:
-                logger.warning(f"⚠️ Cek status Midtrans error: {e}")
+        # Kalau order ini sudah SUCCESS di DB, langsung tampilkan tanpa aktivasi ulang
+        if status in ("SUCCESS", "settlement", "capture"):
+            is_premium, expired_at = await get_user_premium_status(user_id)
+            exp_str = expired_at.strftime('%d %B %Y') if is_premium and expired_at else "aktif"
+            builder = InlineKeyboardBuilder()
+            builder.button(text="🔙 Kembali ke Menu Utama", callback_data="menu_utama")
+            await safe_edit_message(
+                callback,
+                f"✅ <b>PEMBAYARAN TERVERIFIKASI!</b>\n\n"
+                f"Akun lu sekarang Premium hingga <b>{exp_str}</b>. 🔥",
+                reply_markup=builder.as_markup(),
+            )
+            return
+
+        # Kalau DB masih PENDING, cek langsung ke Midtrans API
+        base_url = "https://api.midtrans.com" if MIDTRANS_IS_PRODUCTION else "https://api.sandbox.midtrans.com"
+        token = base64.b64encode(f"{MIDTRANS_SERVER_KEY}:".encode()).decode()
+        try:
+            async with httpx.AsyncClient(timeout=15) as client:
+                r = await client.get(
+                    f"{base_url}/v2/{trx_id}/status",
+                    headers={"Authorization": f"Basic {token}", "Accept": "application/json"},
+                )
+            if r.status_code == 200:
+                mdata = r.json()
+                mstatus = str(mdata.get("transaction_status", "")).lower()
+                logger.info(f"🔍 Midtrans status {trx_id}: {mstatus}")
+                if mstatus in ("settlement", "capture"):
+                    status = "SUCCESS"
+                    if not amount:
+                        try:
+                            amount = int(float(mdata.get("gross_amount", 0)))
+                        except Exception:
+                            amount = 0
+        except Exception as e:
+            logger.warning(f"⚠️ Cek status Midtrans error: {e}")
 
         # Tentukan durasi paket dari amount
         pkg = None
+        pkg_type = "vip30"
         if amount == 25000:
             pkg = await get_payment_package("vip14")
+            pkg_type = "vip14"
         elif amount in (49000, 50000):
             pkg = await get_payment_package("vip30")
-        days = pkg['days_valid'] if pkg else 14
+            pkg_type = "vip30"
+        days = pkg['days_valid'] if pkg else (14 if amount == 25000 else 30)
 
         builder = InlineKeyboardBuilder()
         if status == "SUCCESS":
-            await catat_payment_event(trx_id, user_id, amount, "SUCCESS")
-            await aktifkan_premium(user_id, days=days)
+            claimed = await claim_payment_success(trx_id, user_id, amount)
+            if claimed:
+                await aktifkan_premium(user_id, days=days, package_type=pkg_type)
+                logger.info(f"✅ VIP aktif manual via tombol cek status: user {user_id}, order {trx_id}, {days} hari")
 
             is_premium2, expired_at2 = await get_user_premium_status(user_id)
             exp_str = expired_at2.strftime('%d %B %Y') if is_premium2 and expired_at2 else f"{days} hari ke depan"
@@ -253,7 +269,6 @@ async def callback_check_status(callback: CallbackQuery):
                 f"Akun lu sekarang Premium ({days} hari) sampai <b>{exp_str}</b>. 🔥",
                 reply_markup=builder.as_markup(),
             )
-            logger.info(f"✅ VIP aktif manual via tombol cek status: user {user_id}, order {trx_id}, {days} hari")
         else:
             builder.button(text="🔄 Cek Lagi", callback_data=f"check_status_{trx_id}")
             builder.button(text="🔙 Kembali", callback_data="menu_utama")

@@ -407,12 +407,45 @@ async def catat_payment_event(transaction_id, user_id, amount, status):
         logger.error(f"catat_payment_event error: {e}")
         return False
 
-async def aktifkan_premium(user_id, days=30):
+async def claim_payment_success(transaction_id, user_id, amount=0):
+    """Atomic transition payment_events -> SUCCESS (anti double-credit saat webhook & polling race)."""
     try:
         async with await get_db() as conn:
-            await conn.execute('''UPDATE users SET premium_until = CURRENT_TIMESTAMP + ($1 || ' days')::interval WHERE user_id = $2''', str(days), str(user_id))
+            row = await conn.fetchrow(
+                '''UPDATE payment_events
+                   SET status = 'SUCCESS',
+                       amount = COALESCE(NULLIF($3::int, 0), amount)
+                   WHERE transaction_id = $1
+                     AND user_id = $2
+                     AND status != 'SUCCESS'
+                   RETURNING transaction_id''',
+                str(transaction_id), str(user_id), int(amount or 0)
+            )
+            return row is not None
+    except Exception as e:
+        logger.error(f"claim_payment_success error: {e}")
+        return False
+
+async def aktifkan_premium(user_id, days=30, package_type=None):
+    """Extend (stacking) masa aktif VIP + ubah package_type agar eks-trial tidak ikut terhapus auto-cleanup."""
+    try:
+        pkg_type = package_type or ("vip30" if int(days) >= 30 else "vip14")
+        async with await get_db() as conn:
+            await conn.execute(
+                '''UPDATE users
+                   SET premium_until = GREATEST(COALESCE(premium_until, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP)
+                                       + ($1 || ' days')::interval,
+                       package_type = $2,
+                       is_banned = FALSE,
+                       banned_at = NULL,
+                       banned_reason = NULL
+                   WHERE user_id = $3''',
+                str(int(days)), pkg_type, str(user_id)
+            )
             return True
-    except Exception as e: logger.error(f"aktifkan_premium error: {e}"); return False
+    except Exception as e:
+        logger.error(f"aktifkan_premium error: {e}")
+        return False
 
 async def cek_status_vip(user_id):
     try:
@@ -545,7 +578,7 @@ async def approve_user_access(user_id, days=1):
     """Admin approve manual (backward-compat). Set package_type='trial' agar auto-cleanup bekerja."""
     try:
         async with await get_db() as conn:
-            await conn.execute('''UPDATE users SET premium_until = CURRENT_TIMESTAMP + ($1 || ' days')::interval, package_type = 'trial', is_banned = FALSE, banned_at = NULL, banned_reason = NULL WHERE user_id = $1''', str(days), str(user_id))
+            await conn.execute('''UPDATE users SET premium_until = CURRENT_TIMESTAMP + ($1 || ' days')::interval, package_type = 'trial', is_banned = FALSE, banned_at = NULL, banned_reason = NULL WHERE user_id = $2''', str(days), str(user_id))
             return True
     except Exception as e: logger.error(f"approve_user_access error: {e}"); return False
 

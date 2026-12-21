@@ -7,7 +7,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from database.queries import get_gym_profile, save_gym_profile
 from database.db import get_db
-from services.ai import analisis_gym_noob, analisis_gym_pro, MODEL_GROQ_LIST
+from services.ai import analisis_gym_noob, analisis_gym_pro, get_groq_models
 from utils.helpers import hitung_bmi, kategori_bmi, strip_markdown, md_to_tg_html
 from utils.state import set_gym_wizard, get_gym_wizard, clear_gym_wizard
 from bot_instance import groq_client
@@ -146,7 +146,7 @@ async def handler_gym(message: Message):
             )
 
         hasil = None
-        for model_name in MODEL_GROQ_LIST:
+        for model_name in get_groq_models():
             try:
                 response = await groq_client.chat.completions.create(
                     messages=[
