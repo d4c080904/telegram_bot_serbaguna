@@ -398,6 +398,104 @@ async def get_user_premium_status(user_id):
             return False, None
     except Exception as e: logger.error(f"get_user_premium_status error: {e}"); return False, None
 
+async def get_user_subscription_info(user_id, is_admin=False):
+    """Ambil detail paket & sisa masa aktif (hari, jam, menit, WIB) untuk Dashboard Bot & Mini App."""
+    if is_admin:
+        return {
+            "is_active": True,
+            "is_admin": True,
+            "package_type": "admin",
+            "package_label": "Admin",
+            "days": 999,
+            "hours": 0,
+            "minutes": 0,
+            "total_seconds": 999 * 86400,
+            "remaining_text": "Unlimited",
+            "premium_until_wib": "Unlimited",
+            "is_expiring_soon": False,
+        }
+
+    default_expired = {
+        "is_active": False,
+        "is_admin": False,
+        "package_type": None,
+        "package_label": "Tidak Aktif",
+        "days": 0,
+        "hours": 0,
+        "minutes": 0,
+        "total_seconds": 0,
+        "remaining_text": "Sudah habis",
+        "premium_until_wib": None,
+        "is_expiring_soon": True,
+    }
+
+    try:
+        async with await get_db() as conn:
+            row = await conn.fetchrow(
+                '''SELECT package_type,
+                          premium_until,
+                          EXTRACT(EPOCH FROM (premium_until - CURRENT_TIMESTAMP::timestamp))::bigint AS remaining_seconds
+                   FROM users
+                   WHERE user_id = $1''',
+                str(user_id),
+            )
+            if not row or row["premium_until"] is None:
+                return default_expired
+
+            pkg_type = (row["package_type"] or "vip").lower()
+            label_map = {
+                "trial": "Trial 1 Hari",
+                "vip14": "VIP 14 Hari",
+                "vip30": "VIP 30 Hari",
+                "vip": "VIP",
+            }
+            pkg_label = label_map.get(pkg_type, pkg_type.upper())
+
+            rem_sec = int(row["remaining_seconds"] or 0)
+            if rem_sec <= 0:
+                return {
+                    **default_expired,
+                    "package_type": pkg_type,
+                    "package_label": pkg_label,
+                }
+
+            days = rem_sec // 86400
+            hours = (rem_sec % 86400) // 3600
+            minutes = (rem_sec % 3600) // 60
+
+            if days > 0:
+                remaining_text = f"{days} hari {hours} jam lagi" if hours > 0 else f"{days} hari lagi"
+            elif hours > 0:
+                remaining_text = f"{hours} jam {minutes} menit lagi" if minutes > 0 else f"{hours} jam lagi"
+            elif minutes > 0:
+                remaining_text = f"{minutes} menit lagi"
+            else:
+                remaining_text = "< 1 menit lagi"
+
+            expiry_wib = now_wib() + datetime.timedelta(seconds=rem_sec)
+            bulan_id = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
+            until_str = f"{expiry_wib.day} {bulan_id[expiry_wib.month - 1]} {expiry_wib.year}, {expiry_wib.strftime('%H:%M')} WIB"
+
+            # Trial total 24 jam -> warning jika <= 3 jam; VIP -> warning jika <= 24 jam
+            warn_threshold = 3 * 3600 if pkg_type == "trial" else 24 * 3600
+
+            return {
+                "is_active": True,
+                "is_admin": False,
+                "package_type": pkg_type,
+                "package_label": pkg_label,
+                "days": days,
+                "hours": hours,
+                "minutes": minutes,
+                "total_seconds": rem_sec,
+                "remaining_text": remaining_text,
+                "premium_until_wib": until_str,
+                "is_expiring_soon": rem_sec <= warn_threshold,
+            }
+    except Exception as e:
+        logger.error(f"get_user_subscription_info error: {e}")
+        return default_expired
+
 async def catat_payment_event(transaction_id, user_id, amount, status):
     try:
         async with await get_db() as conn:

@@ -43,7 +43,8 @@ from database.queries import (
     get_user_streak, update_streak,
     get_payment_package, list_payment_packages,
     update_last_ip, record_trial_claim, set_user_trial_ip,
-    find_trial_clash, revoke_trial_access, get_user_package_type
+    find_trial_clash, revoke_trial_access, get_user_package_type,
+    get_user_subscription_info
 )
 from services.ai import analisis_foto_makanan, analisis_teks_makanan, estimasi_kalori_olahraga, analisis_alat_gym, rekomendasi_makanan
 from services.pt_chat import proses_chat_pt_core
@@ -263,11 +264,14 @@ async def get_chart_data(request: Request):
             daily = await conn.fetch("SELECT tanggal, total_kalori_masuk, total_kalori_keluar, total_air FROM daily_logs WHERE user_id = $1 ORDER BY tanggal DESC LIMIT 7", user_id)
             weight = await conn.fetch("SELECT tanggal, berat FROM weight_logs WHERE user_id = $1 ORDER BY tanggal DESC LIMIT 7", user_id)
             streak = await get_user_streak(user_id)
+            is_admin = bool(str(ADMIN_ID) and str(user_id) == str(ADMIN_ID))
+            subscription = await get_user_subscription_info(user_id, is_admin=is_admin)
 
             return {
                 "daily": [dict(row) for row in reversed(daily)],
                 "weight": [dict(row) for row in reversed(weight)],
-                "streak": streak
+                "streak": streak,
+                "subscription": subscription
             }
     except Exception as e: return {"error": str(e)}
 

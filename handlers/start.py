@@ -17,7 +17,7 @@ from database.queries import (
     get_user_streak, toggle_reminder, get_total_makro_hari_ini,
     list_payment_packages, activate_trial, get_user_package_type,
     get_user_reminder_times, set_user_reminder_times,
-    save_wizard_state, delete_wizard_state
+    save_wizard_state, delete_wizard_state, get_user_subscription_info
 )
 from database.db import get_db
 from config import ADMIN_ID, WEBAPP_URL
@@ -42,7 +42,21 @@ async def buat_ringkasan_dashboard(user_id):
 
     total_kalori, _ = await get_total_makro_hari_ini(user_id)
 
+    is_admin = (str(user_id) == str(ADMIN_ID))
+    sub = await get_user_subscription_info(user_id, is_admin=is_admin)
+    if sub["is_admin"]:
+        paket_line = "👑 Paket: <b>Admin (Unlimited)</b>\n"
+    elif sub["is_active"]:
+        ikon = "⚠️" if sub["is_expiring_soon"] else ("🧪" if sub["package_type"] == "trial" else "👑")
+        paket_line = (
+            f"{ikon} Masa Aktif ({sub['package_label']}): <b>{sub['remaining_text']}</b>\n"
+            f"   <i>Berakhir: {sub['premium_until_wib']}</i>\n"
+        )
+    else:
+        paket_line = "🔒 Masa Aktif: <b>Sudah habis</b>\n"
+
     return (
+        f"{paket_line}\n"
         "📊 <b>RINGKASAN HARI INI:</b>\n"
         f"🔥 Api (Streak): <b>{streak} Hari</b>\n"
         f"💧 Air: {bar} {int(persen)}% ({air}/{target_air} ml)\n"

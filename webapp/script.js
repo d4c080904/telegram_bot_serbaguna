@@ -75,6 +75,64 @@ function switchSubTab(parent, sub, btn) {
     }
 }
 
+function renderSubscriptionCard(sub) {
+    const card = document.getElementById('dashSubCard');
+    const titleEl = document.getElementById('dashSubTitle');
+    const remEl = document.getElementById('dashSubRemaining');
+    const untilEl = document.getElementById('dashSubUntil');
+    const iconEl = document.getElementById('dashSubIcon');
+    if (!card || !sub) return;
+
+    if (sub.is_admin) {
+        card.style.background = 'rgba(245, 158, 11, 0.12)';
+        card.style.borderColor = 'rgba(245, 158, 11, 0.35)';
+        titleEl.style.color = '#f59e0b';
+        titleEl.innerText = '👑 Paket Admin';
+        remEl.innerText = 'Unlimited';
+        untilEl.innerText = 'Akses penuh tanpa batas waktu';
+        iconEl.innerText = '👑';
+        return;
+    }
+
+    if (!sub.is_active) {
+        card.style.background = 'rgba(239, 68, 68, 0.15)';
+        card.style.borderColor = 'rgba(239, 68, 68, 0.45)';
+        titleEl.style.color = '#ef4444';
+        titleEl.innerText = `🔒 ${sub.package_label || 'Masa Aktif'}`;
+        remEl.innerText = 'Sudah habis';
+        untilEl.innerText = 'Ketik /start di bot untuk perpanjang VIP';
+        iconEl.innerText = '🔒';
+        return;
+    }
+
+    const isTrial = sub.package_type === 'trial';
+    if (sub.is_expiring_soon) {
+        card.style.background = 'rgba(239, 68, 68, 0.15)';
+        card.style.borderColor = 'rgba(239, 68, 68, 0.45)';
+        titleEl.style.color = '#f87171';
+        titleEl.innerText = `⚠️ ${sub.package_label} Hampir Habis`;
+        remEl.innerText = sub.remaining_text || '-';
+        untilEl.innerText = `Berakhir: ${sub.premium_until_wib || '-'} • Perpanjang di /start`;
+        iconEl.innerText = '⏰';
+    } else if (isTrial) {
+        card.style.background = 'rgba(139, 92, 246, 0.14)';
+        card.style.borderColor = 'rgba(139, 92, 246, 0.38)';
+        titleEl.style.color = '#a78bfa';
+        titleEl.innerText = `🧪 Masa Aktif (${sub.package_label})`;
+        remEl.innerText = sub.remaining_text || '-';
+        untilEl.innerText = `Berakhir: ${sub.premium_until_wib || '-'}`;
+        iconEl.innerText = '⏳';
+    } else {
+        card.style.background = 'rgba(245, 158, 11, 0.12)';
+        card.style.borderColor = 'rgba(245, 158, 11, 0.35)';
+        titleEl.style.color = '#f59e0b';
+        titleEl.innerText = `👑 Masa Aktif (${sub.package_label})`;
+        remEl.innerText = sub.remaining_text || '-';
+        untilEl.innerText = `Berakhir: ${sub.premium_until_wib || '-'}`;
+        iconEl.innerText = '👑';
+    }
+}
+
 async function refreshData() {
     try {
         const res = await fetch('/api/chart_data', { headers });
@@ -84,6 +142,10 @@ async function refreshData() {
             return;
         }
         const data = await res.json();
+
+        if (data.subscription) {
+            renderSubscriptionCard(data.subscription);
+        }
         
         if(data.daily && data.daily.length > 0) {
             const today = data.daily[data.daily.length - 1];
