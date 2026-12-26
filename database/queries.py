@@ -378,13 +378,22 @@ async def get_daily_logs(user_id, tanggal_str):
 async def set_user_premium(user_id, days):
     try:
         async with await get_db() as conn:
-            await conn.execute(
-                '''UPDATE users
-                   SET premium_until = CURRENT_TIMESTAMP + ($1 || ' days')::interval,
-                       expired_notified = FALSE
-                   WHERE user_id = $2''',
-                str(days), str(user_id)
-            )
+            if int(days) > 0:
+                await conn.execute(
+                    '''UPDATE users
+                       SET premium_until = CURRENT_TIMESTAMP + ($1 || ' days')::interval,
+                           expired_notified = FALSE,
+                           expiring_soon_notified = FALSE
+                       WHERE user_id = $2''',
+                    str(days), str(user_id)
+                )
+            else:
+                await conn.execute(
+                    '''UPDATE users
+                       SET premium_until = CURRENT_TIMESTAMP + ($1 || ' days')::interval
+                       WHERE user_id = $2''',
+                    str(days), str(user_id)
+                )
             return True
     except Exception as e: logger.error(f"set_user_premium error: {e}"); return False
 
@@ -496,6 +505,91 @@ async def get_user_subscription_info(user_id, is_admin=False):
         logger.error(f"get_user_subscription_info error: {e}")
         return default_expired
 
+async def get_user_weekly_summary(user_id):
+    """Rekap progres 7 hari terakhir untuk Weekly AI Review."""
+    try:
+        uid = str(user_id)
+        async with await get_db() as conn:
+            days_active = await conn.fetchval(
+                '''SELECT COUNT(DISTINCT tanggal) FROM (
+                       SELECT tanggal FROM food_logs WHERE user_id = $1 AND tanggal >= CURRENT_DATE - INTERVAL '6 days'
+                       UNION SELECT tanggal FROM water_logs WHERE user_id = $1 AND tanggal >= CURRENT_DATE - INTERVAL '6 days'
+                       UNION SELECT tanggal FROM workout_logs WHERE user_id = $1 AND tanggal >= CURRENT_DATE - INTERVAL '6 days'
+                       UNION SELECT tanggal FROM weight_logs WHERE user_id = $1 AND tanggal >= CURRENT_DATE - INTERVAL '6 days'
+                   ) t''',
+                uid,
+            ) or 0
+
+            food_row = await conn.fetchrow(
+                '''SELECT COUNT(*) AS cnt,
+                          COUNT(DISTINCT tanggal) AS food_days,
+                          COALESCE(SUM(kalori), 0) AS total_kal,
+                          COALESCE(SUM(protein), 0) AS total_pro
+                   FROM food_logs
+                   WHERE user_id = $1 AND tanggal >= CURRENT_DATE - INTERVAL '6 days' ''',
+                uid,
+            )
+            water_row = await conn.fetchrow(
+                '''SELECT COUNT(DISTINCT tanggal) AS water_days,
+                          COALESCE(SUM(ml), 0) AS total_ml
+                   FROM water_logs
+                   WHERE user_id = $1 AND tanggal >= CURRENT_DATE - INTERVAL '6 days' ''',
+                uid,
+            )
+            workout_row = await conn.fetchrow(
+                '''SELECT COUNT(*) AS cnt,
+                          COALESCE(SUM(kalori_terbakar), 0) AS total_burned
+                   FROM workout_logs
+                   WHERE user_id = $1 AND tanggal >= CURRENT_DATE - INTERVAL '6 days' ''',
+                uid,
+            )
+            w_first = await conn.fetchval(
+                '''SELECT berat FROM weight_logs
+                   WHERE user_id = $1 AND tanggal >= CURRENT_DATE - INTERVAL '6 days'
+                   ORDER BY tanggal ASC, id ASC LIMIT 1''',
+                uid,
+            )
+            w_last = await conn.fetchval(
+                '''SELECT berat FROM weight_logs
+                   WHERE user_id = $1 AND tanggal >= CURRENT_DATE - INTERVAL '6 days'
+                   ORDER BY tanggal DESC, id DESC LIMIT 1''',
+                uid,
+            )
+
+            profil = await get_gym_profile(uid)
+            streak = await get_user_streak(uid)
+
+            food_days = int(food_row["food_days"] or 0) if food_row else 0
+            water_days = int(water_row["water_days"] or 0) if water_row else 0
+            total_kal = int(food_row["total_kal"] or 0) if food_row else 0
+            total_pro = float(food_row["total_pro"] or 0) if food_row else 0.0
+            total_ml = int(water_row["total_ml"] or 0) if water_row else 0
+
+            start_w = round(float(w_first), 1) if w_first is not None else None
+            end_w = round(float(w_last), 1) if w_last is not None else None
+            weight_diff = round(end_w - start_w, 1) if (start_w is not None and end_w is not None) else None
+
+            return {
+                "nama": (profil or {}).get("nama") or "Bro",
+                "target_goal": (profil or {}).get("target") or "recomp",
+                "target_weight": (profil or {}).get("target_weight"),
+                "streak": streak,
+                "days_active": int(days_active),
+                "food_count": int(food_row["cnt"] or 0) if food_row else 0,
+                "avg_kalori": int(round(total_kal / food_days)) if food_days > 0 else 0,
+                "avg_protein": round(total_pro / food_days, 1) if food_days > 0 else 0.0,
+                "total_water_ml": total_ml,
+                "avg_water_ml": int(round(total_ml / water_days)) if water_days > 0 else 0,
+                "workout_count": int(workout_row["cnt"] or 0) if workout_row else 0,
+                "total_burned": int(workout_row["total_burned"] or 0) if workout_row else 0,
+                "start_weight": start_w,
+                "end_weight": end_w,
+                "weight_diff": weight_diff,
+            }
+    except Exception as e:
+        logger.error(f"get_user_weekly_summary error: {e}")
+        return None
+
 async def catat_payment_event(transaction_id, user_id, amount, status):
     try:
         async with await get_db() as conn:
@@ -543,7 +637,8 @@ async def aktifkan_premium(user_id, days=30, package_type=None):
                        is_banned = FALSE,
                        banned_at = NULL,
                        banned_reason = NULL,
-                       expired_notified = FALSE
+                       expired_notified = FALSE,
+                       expiring_soon_notified = FALSE
                    WHERE user_id = $3''',
                 str(int(days)), pkg_type, str(user_id)
             )
@@ -690,7 +785,8 @@ async def approve_user_access(user_id, days=1):
                        is_banned = FALSE,
                        banned_at = NULL,
                        banned_reason = NULL,
-                       expired_notified = FALSE
+                       expired_notified = FALSE,
+                       expiring_soon_notified = FALSE
                    WHERE user_id = $2''',
                 str(days), str(user_id)
             )
@@ -703,13 +799,14 @@ async def activate_trial(user_id):
     try:
         async with await get_db() as conn:
             await conn.execute('''
-                INSERT INTO users (user_id, nama, umur, tinggi, gender, premium_until, package_type, is_banned, expired_notified)
-                VALUES ($1, NULL, NULL, NULL, NULL, CURRENT_TIMESTAMP + INTERVAL '1 day', 'trial', FALSE, FALSE)
+                INSERT INTO users (user_id, nama, umur, tinggi, gender, premium_until, package_type, is_banned, expired_notified, expiring_soon_notified)
+                VALUES ($1, NULL, NULL, NULL, NULL, CURRENT_TIMESTAMP + INTERVAL '1 day', 'trial', FALSE, FALSE, FALSE)
                 ON CONFLICT (user_id) DO UPDATE SET
                     premium_until = CURRENT_TIMESTAMP + INTERVAL '1 day',
                     package_type = 'trial',
                     is_banned = FALSE,
-                    expired_notified = FALSE
+                    expired_notified = FALSE,
+                    expiring_soon_notified = FALSE
             ''', str(user_id))
             return True
     except Exception as e: logger.error(f"activate_trial error: {e}"); return False
@@ -881,7 +978,8 @@ async def admin_unban_user(user_id, days=30):
                        banned_at = NULL,
                        banned_reason = NULL,
                        premium_until = CURRENT_TIMESTAMP + ($1 || ' days')::interval,
-                       expired_notified = FALSE
+                       expired_notified = FALSE,
+                       expiring_soon_notified = FALSE
                    WHERE user_id = $2''',
                 str(days), str(user_id)
             )
