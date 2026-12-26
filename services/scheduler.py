@@ -253,11 +253,15 @@ async def _generate_weekly_ai_feedback(summary: dict) -> str:
 
     system_prompt = (
         "Kamu adalah Personal Trainer AI di GymMate Indonesia. "
-        "Gaya bicaramu santai, akrab, suportif, dan to-the-point seperti coach gym di Indonesia "
-        "(wajib pakai sapaan 'lu/bro', DILARANG keras pakai kata formal 'Anda' atau kalimat terjemahan kaku). "
+        "WAJIB menjawab 100% dalam Bahasa Indonesia santai (DILARANG KERAS menjawab dalam bahasa Inggris, "
+        "DILARANG pakai kata formal 'Anda'). "
+        "Pakai sapaan akrab 'bro/lu' seperti coach gym di Indonesia. "
         "Tulis persis 2 sampai 3 kalimat pendek yang utuh dalam 1 paragraf teks biasa "
         "(tanpa markdown, tanpa simbol * atau #, tanpa bullet, tanpa label 'Pujian:' atau 'Saran:'). "
-        "Kalimat pertama beri apresiasi jujur sesuai angka user; kalimat berikutnya beri 1 saran konkret yang gampang dieksekusi minggu depan."
+        "Kalimat pertama beri apresiasi jujur sesuai angka user; kalimat berikutnya beri 1 saran konkret untuk minggu depan. "
+        "Contoh gaya bahasa yang benar: "
+        "\"Mantap bro, minggu ini lu udah mulai catat makan dan minum airnya juga aman di 2L sehari. "
+        "Minggu depan coba tambahin minimal 3 sesi latihan biar pembakaran kalori dan proteinnya makin kerasa.\""
     )
 
     user_prompt = (
@@ -268,7 +272,8 @@ async def _generate_weekly_ai_feedback(summary: dict) -> str:
         f"- Rata-rata kalori/hari aktif: {summary['avg_kalori']} kcal, protein: {summary['avg_protein']} g\n"
         f"- Rata-rata air/hari aktif: {summary['avg_water_ml']} ml\n"
         f"- Total sesi workout: {summary['workout_count']} kali ({summary['total_burned']} kcal terbakar)\n"
-        f"- Perubahan berat 7 hari: {summary['start_weight']} -> {summary['end_weight']} kg (selisih: {summary['weight_diff']})"
+        f"- Perubahan berat 7 hari: {summary['start_weight']} -> {summary['end_weight']} kg (selisih: {summary['weight_diff']})\n\n"
+        "Tulis evaluasi PT AI 2-3 kalimat dalam 100% Bahasa Indonesia santai (jangan bahasa Inggris)."
     )
 
     client = AsyncGroq(api_key=api_key)
