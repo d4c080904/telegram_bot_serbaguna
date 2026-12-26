@@ -1,4 +1,5 @@
 import logging
+import re
 from aiogram import Router, F
 from aiogram.filters import Command
 from aiogram.types import Message, CallbackQuery
@@ -14,6 +15,24 @@ from bot_instance import groq_client
 
 logger = logging.getLogger(__name__)
 router = Router()
+
+
+def _split_long_text(text: str, max_len: int = 3800) -> list[str]:
+    """Pecah teks panjang secara rapi per baris agar tidak memotong tengah kata/tag HTML."""
+    if len(text) <= max_len:
+        return [text]
+    chunks = []
+    current = ""
+    for line in text.splitlines(keepends=True):
+        if len(current) + len(line) > max_len and current:
+            chunks.append(current.strip())
+            current = line
+        else:
+            current += line
+    if current.strip():
+        chunks.append(current.strip())
+    return chunks
+
 
 async def tampil_menu_gym(chat_id, user_id, message_id=None, bot=None):
     profil = await get_gym_profile(user_id)
@@ -207,33 +226,72 @@ async def proses_gym_wizard(message: Message, wizard: dict):
     if mode == 'pro':
         parts = [p.strip().lower() for p in teks.split('|')]
         if len(parts) != 5:
-            await message.reply("❌ Format salah bro.\n\nKirim pakai format:\n<code>target | level | pengalaman | frekuensi | alat</code>\n\nContoh:\n<code>cutting | intermediate | 3 | 5 | gym_full</code>", parse_mode="HTML")
-            return
-        try:
-            target = parts[0]
-            level = parts[1]
-            pengalaman = int(parts[2])
-            frekuensi = int(parts[3])
-            alat = parts[4]
-        except ValueError:
-            await message.reply("❌ Ada format yang salah. Coba lagi.")
+            await message.reply(
+                "❌ Format kurang pas bro (harus 5 bagian dipisah tanda <code>|</code>).\n\n"
+                "📌 <b>Format:</b>\n<code>target | level | pengalaman | frekuensi | alat</code>\n\n"
+                "📌 <b>Contoh:</b>\n<code>bulking | advanced | 3 | 5 | gym_full</code>",
+                parse_mode="HTML",
+            )
             return
 
-        if target not in ('bulking', 'cutting', 'recomp', 'strength') or level not in ('beginner', 'intermediate', 'advanced'):
-            await message.reply("❌ Pilihan target atau level salah. Cek lagi formatnya.")
+        raw_target, raw_level, raw_exp, raw_freq, raw_alat = parts
+
+        peta_target = {
+            'bulking': 'bulking', 'bulk': 'bulking', 'naik': 'bulking', 'massa': 'bulking', 'otot': 'bulking',
+            'cutting': 'cutting', 'cut': 'cutting', 'diet': 'cutting', 'turun': 'cutting', 'kurus': 'cutting', 'fatloss': 'cutting', 'fat_loss': 'cutting',
+            'recomp': 'recomp', 'rekomposisi': 'recomp', 'maintain': 'recomp', 'maintenance': 'recomp', 'body_recomp': 'recomp',
+            'strength': 'strength', 'kuat': 'strength', 'kekuatan': 'strength', 'powerlifting': 'strength', 'power': 'strength',
+        }
+        peta_level = {
+            'beginner': 'beginner', 'pemula': 'beginner', 'noob': 'beginner', 'baru': 'beginner', 'easy': 'beginner', 'mudah': 'beginner', 'dasar': 'beginner',
+            'intermediate': 'intermediate', 'menengah': 'intermediate', 'medium': 'intermediate', 'sedang': 'intermediate', 'normal': 'intermediate',
+            'advanced': 'advanced', 'advance': 'advanced', 'pro': 'advanced', 'hard': 'advanced', 'sulit': 'advanced', 'berat': 'advanced', 'expert': 'advanced', 'lanjut': 'advanced', 'senior': 'advanced', 'veteran': 'advanced',
+        }
+
+        target = peta_target.get(raw_target.replace(' ', '_'))
+        level = peta_level.get(raw_level.replace(' ', '_'))
+
+        if not target:
+            await message.reply(
+                f"❌ Target <code>{raw_target}</code> belum dikenali.\n"
+                "Pilih salah satu: <b>bulking</b>, <b>cutting</b>, <b>recomp</b>, atau <b>strength</b>.",
+                parse_mode="HTML",
+            )
             return
-        if not alat:
-            alat = 'gym_full'
-        alat_lower = alat.lower().replace('-', '_').replace(' ', '_')
+
+        if not level:
+            await message.reply(
+                f"❌ Level <code>{raw_level}</code> belum dikenali.\n"
+                "Pilih salah satu: <b>beginner</b> (pemula), <b>intermediate</b> (menengah), atau <b>advanced</b> (pro/hard).",
+                parse_mode="HTML",
+            )
+            return
+
+        exp_match = re.search(r'\d+', raw_exp)
+        freq_match = re.search(r'\d+', raw_freq)
+        if not exp_match or not freq_match:
+            await message.reply("❌ Pengalaman (tahun) dan Frekuensi (hari/minggu) harus berupa angka ya bro. Contoh: <code>3 | 5</code>", parse_mode="HTML")
+            return
+
+        pengalaman = int(exp_match.group())
+        frekuensi = int(freq_match.group())
+        if frekuensi < 1 or frekuensi > 7:
+            await message.reply("❌ Frekuensi latihan harus antara <b>1 sampai 7</b> hari per minggu ya bro.", parse_mode="HTML")
+            return
+
+        alat_lower = (raw_alat or 'gym_full').lower().replace('-', '_').replace(' ', '_')
         peta_alat = {
-            'gym_full': 'gym_full', 'gym': 'gym_full', 'full_gym': 'gym_full',
-            'dumbbell': 'home_dumbbell', 'dumbell': 'home_dumbbell', 'dumbble': 'home_dumbbell',
+            'gym_full': 'gym_full', 'gym': 'gym_full', 'full_gym': 'gym_full', 'komersial': 'gym_full', 'lengkap': 'gym_full',
+            'dumbbell': 'home_dumbbell', 'dumbell': 'home_dumbbell', 'dumbble': 'home_dumbbell', 'db': 'home_dumbbell',
             'dummbel': 'home_dumbbell', 'dummy': 'home_dumbbell',
             'home_dumbbell': 'home_dumbbell', 'dumbbell_barbell': 'home_dumbbell',
-            'barbell': 'home_barbell', 'home_barbell': 'home_barbell',
-            'bodyweight': 'bodyweight', 'body_weight': 'bodyweight',
+            'barbell': 'home_barbell', 'barbel': 'home_barbell', 'home_barbell': 'home_barbell',
+            'bodyweight': 'bodyweight', 'body_weight': 'bodyweight', 'homeworkout': 'bodyweight',
+            'home_workout': 'bodyweight', 'home': 'bodyweight', 'rumah': 'bodyweight', 'rumahan': 'bodyweight',
+            'calisthenics': 'bodyweight', 'kalistenik': 'bodyweight', 'tanpa_alat': 'bodyweight',
+            'resistance_band': 'resistance_band', 'band': 'resistance_band',
         }
-        alat = peta_alat.get(alat_lower, alat)
+        alat = peta_alat.get(alat_lower, raw_alat or 'gym_full')
 
         data_pro = {'mode': 'pro', 'target': target, 'level': level, 'pengalaman': pengalaman, 'frekuensi': frekuensi, 'alat': alat}
         await save_gym_profile(user_id, data_pro)
@@ -244,22 +302,18 @@ async def proses_gym_wizard(message: Message, wizard: dict):
             await message.reply("❌ Gagal ambil data profil.")
             return
 
-        await message.reply("✅ Data program Pro disimpan!\n\n⏳ <i>AI lagi nyiapin analisis advanced...</i>", parse_mode="HTML")
+        await message.reply("✅ Data program Pro disimpan!\n\n⏳ <i>PT AI lagi nyiapin blueprint latihan lengkap buat lu...</i>", parse_mode="HTML")
         await message.bot.send_chat_action(message.chat.id, 'typing')
 
         data_pro.update({'umur': profil.get('umur'), 'berat': profil.get('berat'), 'tinggi': profil.get('tinggi'), 'jenis_kelamin': profil.get('jenis_kelamin')})
         hasil = await analisis_gym_pro(data_pro)
 
         if hasil and hasil.strip():
-            # FIX: wrap md_to_tg_html (in each chunk)
-            if len(hasil) > 4096:
-                chunks = [hasil[i:i+4096] for i in range(0, len(hasil), 4096)]
-                for chunk in chunks:
-                    try: await message.answer(md_to_tg_html(chunk), parse_mode="HTML")
-                    except Exception: await message.answer(strip_markdown(chunk))
-            else:
-                try: await message.answer(md_to_tg_html(hasil), parse_mode="HTML")
-                except Exception: await message.answer(strip_markdown(hasil))
+            for chunk in _split_long_text(hasil, max_len=3800):
+                try:
+                    await message.answer(md_to_tg_html(chunk), parse_mode="HTML")
+                except Exception:
+                    await message.answer(strip_markdown(chunk))
         else:
             await message.answer("❌ AI-nya lagi error. Coba lagi nanti ya.")
 
@@ -321,12 +375,18 @@ async def callback_gym_pro_start(callback: CallbackQuery):
         teks = (
             "💪 <b>MODE PRO GYM</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n\n"
-            "Kirim data program lu dalam 1 baris:\n\n"
-            "📌 <b>Format:</b>\n"
+            "Kirim data program lu dalam 1 baris:\n"
             "<code>target | level | pengalaman | frekuensi | alat</code>\n\n"
+            "📋 <b>Pilihan yang bisa dipakai:</b>\n"
+            "• <b>target</b>: bulking / cutting / recomp / strength\n"
+            "• <b>level</b>: beginner / intermediate / advanced (pro/hard)\n"
+            "• <b>pengalaman</b>: angka tahun (misal <code>3</code>)\n"
+            "• <b>frekuensi</b>: 1–7 hari/minggu (misal <code>5</code>)\n"
+            "• <b>alat</b>: gym_full / dumbbell / barbell / homeworkout / band\n\n"
             "📌 <b>Contoh:</b>\n"
-            "<code>cutting | intermediate | 3 | 5 | gym_full</code>\n\n"
-            "Gass kirim datanya! 👇\n\n"
+            "<code>bulking | advanced | 3 | 5 | gym_full</code>\n"
+            "<code>cutting | hard | 2 | 4 | homeworkout</code>\n\n"
+            "Gass kirim datanya! 👇\n"
             "<i>Ketik /cancel kalau mau batal</i>"
         )
         try: await callback.message.edit_text(teks, parse_mode="HTML")

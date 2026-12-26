@@ -1,3 +1,4 @@
+import html
 import logging
 import datetime
 from aiogram import Router, F
@@ -267,7 +268,7 @@ async def proses_foto_makanan(message: Message):
     await delete_wizard_state(user_id, "waiting_food_photo")
 
     await message.bot.send_chat_action(message.chat.id, 'typing')
-    pesan_tunggu = await message.reply("⏳ <i>AI Ahli Gizi lagi menganalisis makanan & gulanya...</i>", parse_mode="HTML")
+    pesan_tunggu = await message.reply("⏳ <i>AI Ahli Gizi lagi menganalisis detail makanan & makronya...</i>", parse_mode="HTML")
 
     try:
         file_id = message.photo[-1].file_id
@@ -322,17 +323,31 @@ async def proses_foto_makanan(message: Message):
             return
 
         hasil = result["data"]
-        gula_hasil = round(float(hasil.get('gula', 0)), 1)
+        nama_safe = html.escape(str(hasil.get('nama_makanan', 'Makanan')))
+        porsi_safe = html.escape(str(hasil.get('estimasi_porsi', '1 porsi')))
+        kalori_val = int(round(float(hasil.get('kalori', 0) or 0)))
+        protein_val = round(float(hasil.get('protein', 0) or 0), 1)
+        karbo_val = round(float(hasil.get('karbo', 0) or 0), 1)
+        lemak_val = round(float(hasil.get('lemak', 0) or 0), 1)
+        gula_val = round(float(hasil.get('gula', 0) or 0), 1)
+
+        detail_items = hasil.get('detail_item') or []
+        detail_block = ""
+        if isinstance(detail_items, list) and detail_items:
+            items_txt = "\n".join(f"  • {html.escape(str(item))}" for item in detail_items[:8])
+            detail_block = f"\n📋 <b>Rincian Terdeteksi:</b>\n{items_txt}\n"
 
         teks_balasan = (
             f"✅ <b>Berhasil Dicatat!</b>\n\n"
-            f"🍽️ Nama: <b>{hasil.get('nama_makanan')}</b>\n"
-            f"🍛 Porsi: <b>{hasil.get('estimasi_porsi')}</b>\n"
-            f"🔥 Kalori: <b>{hasil.get('kalori')} kcal</b>\n"
-            f"🥩 Protein: <b>{hasil.get('protein')}g</b>\n"
-            f"🍚 Karbo: <b>{hasil.get('karbo')}g</b>\n"
-            f"🧈 Lemak: <b>{hasil.get('lemak')}g</b>\n"
-            f"🍭 Gula: <b>{gula_hasil}g</b>\n"
+            f"🍽️ Nama: <b>{nama_safe}</b>\n"
+            f"🍛 Porsi: <b>{porsi_safe}</b>\n"
+            f"{detail_block}\n"
+            f"🔥 Kalori: <b>{kalori_val} kcal</b>\n"
+            f"🥩 Protein: <b>{protein_val}g</b>\n"
+            f"🍚 Karbo: <b>{karbo_val}g</b>\n"
+            f"🧈 Lemak: <b>{lemak_val}g</b>\n"
+            f"🍭 Gula: <b>{gula_val}g</b>\n\n"
+            f"<i>Ada item yang kurang pas? Reply pesan ini untuk koreksi.</i>"
         )
         await pesan_tunggu.edit_text(teks_balasan, parse_mode="HTML", reply_markup=builder.as_markup())
         await tampil_dashboard_kalori(message.chat.id, user_id, bot=message.bot)
