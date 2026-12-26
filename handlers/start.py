@@ -1,7 +1,8 @@
 import logging
 import re
+from urllib.parse import quote
 from aiogram import Router, F
-from aiogram.filters import Command
+from aiogram.filters import Command, CommandObject
 from aiogram.types import Message, CallbackQuery
 from aiogram.fsm.context import FSMContext
 from aiogram.utils.keyboard import InlineKeyboardBuilder
@@ -20,6 +21,12 @@ from database.queries import (
     save_wizard_state, delete_wizard_state, get_user_subscription_info
 )
 from database.db import get_db
+from services.referral import (
+    record_referral_pending,
+    get_referral_stats,
+    calculate_vip30_discount,
+    save_payment_metadata,
+)
 from config import ADMIN_ID, WEBAPP_URL
 
 logger = logging.getLogger(__name__)
@@ -65,6 +72,67 @@ async def buat_ringkasan_dashboard(user_id):
     )
 
 
+async def _build_referral_menu(user_id: str, bot):
+    """Susun teks & tombol menu Referral & Diskon VIP 30 Hari."""
+    stats = await get_referral_stats(user_id)
+    try:
+        me = await bot.get_me()
+        bot_username = me.username or "GymmateV2_bot"
+    except Exception:
+        bot_username = "GymmateV2_bot"
+
+    ref_link = f"https://t.me/{bot_username}?start=ref_{user_id}"
+    share_text = quote(
+        "Cobain GymMate AI bro! Tinggal foto makanan langsung keluar kalori & protein + ada PT AI pribadi. Daftar lewat link gw:"
+    )
+    share_url = f"https://t.me/share/url?url={quote(ref_link)}&text={share_text}"
+
+    pts = stats["available_points"]
+    disc = stats["discount_amount"]
+
+    if disc > 0:
+        status_diskon = (
+            f"✅ <b>DISKON SIAP DIPAKAI: Rp {disc:,}</b> ({stats['tier_label']})\n"
+            f"   <i>Otomatis kepotong pas beli/perpanjang VIP 30 Hari (kepotong {stats['points_to_spend']} poin saat bayar sukses).</i>"
+        )
+    else:
+        kurang = max(0, 3 - pts)
+        status_diskon = f"🔒 Belum kebuka (kurang <b>{kurang} teman bayar VIP lagi</b> buat diskon Rp 5.000)"
+
+    if stats["next_target"] and disc > 0:
+        sisa_next = stats["next_target"] - pts
+        progress_line = f"📈 Tabung <b>{sisa_next} poin lagi</b> buat naik ke diskon <b>Rp {stats['next_discount']:,}</b>!"
+    elif disc >= 15000:
+        progress_line = "🏆 Udah mentok di <b>Diskon Maksimal Rp 15.000</b>!"
+    else:
+        progress_line = "🎯 Target terdekat: <b>3 teman bayar VIP → Diskon Rp 5.000</b>"
+
+    teks = (
+        "🎁 <b>PROGRAM REFERRAL & DISKON VIP 30 HARI</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        "Ajak teman gym lu pakai GymMate! Begitu teman yang lu ajak <b>upgrade VIP pertama kali</b>, lu dapat <b>+1 Poin Referral Sah</b>.\n\n"
+        "💸 <b>Tier Diskon (Khusus VIP 30 Hari, mentok Rp 15.000):</b>\n"
+        "• <b>3 poin</b> → Diskon <b>Rp 5.000</b> (jadi Rp 44.000)\n"
+        "• <b>6 poin</b> → Diskon <b>Rp 10.000</b> (jadi Rp 39.000)\n"
+        "• <b>9+ poin</b> → Diskon <b>Rp 15.000 MAX</b> (jadi Rp 34.000)\n\n"
+        "📊 <b>Statistik Referral Lu:</b>\n"
+        f"• Total klik link: <b>{stats['total_invited']}</b> (Pending: {stats['pending_count']} | Sah: {stats['qualified_count']})\n"
+        f"• Poin aktif siap pakai: <b>{pts} poin</b>\n"
+        f"• {status_diskon}\n"
+        f"• {progress_line}\n\n"
+        "🔗 <b>Link Referral Lu (tap untuk copy):</b>\n"
+        f"<code>{ref_link}</code>"
+    )
+
+    builder = InlineKeyboardBuilder()
+    builder.button(text="📤 Bagikan Link ke Teman", url=share_url)
+    if disc > 0:
+        builder.button(text=f"👑 Pakai Diskon Rp {disc:,} (VIP 30 Hari)", callback_data="pay_vip30")
+    builder.button(text="🔙 Kembali ke Menu Utama", callback_data="menu_utama")
+    builder.adjust(1)
+    return teks, builder.as_markup()
+
+
 async def _build_custom_reminder_menu(user_id: str):
     """Susun teks & keyboard menu Pengingat Custom (WIB)."""
     times = await get_user_reminder_times(user_id) or {
@@ -108,7 +176,7 @@ async def _build_custom_reminder_menu(user_id: str):
 
 
 @router.message(Command("start", "menu"))
-async def kirim_sambutan(message: Message, state: FSMContext):
+async def kirim_sambutan(message: Message, state: FSMContext, command: CommandObject = None):
     try:
         logger.info(f"User {message.from_user.id} mencet /start")
         await state.clear()
@@ -116,6 +184,12 @@ async def kirim_sambutan(message: Message, state: FSMContext):
         await set_chat_mode(user_id, False)
         await clear_gym_wizard(user_id)
         await delete_wizard_state(user_id, "custom_reminder")
+
+        # Tangkap deep-link referral (?start=ref_<USER_ID>)
+        args = (command.args or "").strip() if command else ""
+        if args.startswith("ref_"):
+            referrer_id = args.replace("ref_", "", 1).strip()
+            await record_referral_pending(referrer_id, user_id)
 
         is_admin = (user_id == str(ADMIN_ID))
 
@@ -150,14 +224,24 @@ async def kirim_sambutan(message: Message, state: FSMContext):
                     teks += "   Akses premium 2 minggu penuh\n\n"
                     builder.button(text=f"⚡ VIP 14 Hari - Rp {pkg['price']:,}", callback_data="pkg_vip14")
                 elif pkg['package_id'] == 'vip30':
-                    teks += f"👑 <b>VIP Sultan 30 Hari</b> — <b>Rp {pkg['price']:,}</b>\n"
-                    teks += "   Akses premium 1 bulan penuh (Best Value!)\n\n"
-                    builder.button(text=f"👑 VIP 30 Hari - Rp {pkg['price']:,}", callback_data="pkg_vip30")
+                    disc = await calculate_vip30_discount(user_id, pkg['price'])
+                    if disc["discount_amount"] > 0:
+                        teks += (
+                            f"👑 <b>VIP Sultan 30 Hari</b> — <s>Rp {disc['original_price']:,}</s> "
+                            f"<b>Rp {disc['final_price']:,}</b> (🎁 Diskon Referral Rp {disc['discount_amount']:,}!)\n"
+                        )
+                        teks += "   Akses premium 1 bulan penuh (Best Value!)\n\n"
+                        builder.button(text=f"👑 VIP 30 Hari - Rp {disc['final_price']:,} (Diskon!)", callback_data="pkg_vip30")
+                    else:
+                        teks += f"👑 <b>VIP Sultan 30 Hari</b> — <b>Rp {pkg['price']:,}</b>\n"
+                        teks += "   Akses premium 1 bulan penuh (Best Value!)\n\n"
+                        builder.button(text=f"👑 VIP 30 Hari - Rp {pkg['price']:,}", callback_data="pkg_vip30")
 
             teks += "━━━━━━━━━━━━━━━━━━━━\n"
             teks += "<i>Pilih paket untuk memulai. Trial gratis hanya 1x per akun Telegram.</i>"
 
             builder.adjust(1)
+            builder.button(text="🎁 Referral & Diskon", callback_data="menu_referral")
             builder.button(text="❓ Bantuan", callback_data="menu_help")
             builder.adjust(1)
 
@@ -180,6 +264,30 @@ async def kirim_sambutan(message: Message, state: FSMContext):
         logger.error(f"[start] error: {e}")
 
 
+@router.message(Command("referral"))
+async def cmd_referral(message: Message):
+    try:
+        user_id = str(message.from_user.id)
+        teks, markup = await _build_referral_menu(user_id, message.bot)
+        await message.answer(teks, parse_mode="HTML", reply_markup=markup)
+    except Exception as e:
+        logger.error(f"[cmd_referral] error: {e}")
+
+
+@router.callback_query(F.data == "menu_referral")
+async def callback_menu_referral(callback: CallbackQuery):
+    try:
+        await callback.answer()
+        user_id = str(callback.from_user.id)
+        teks, markup = await _build_referral_menu(user_id, callback.bot)
+        try:
+            await callback.message.edit_text(teks, parse_mode="HTML", reply_markup=markup)
+        except Exception:
+            await callback.message.answer(teks, parse_mode="HTML", reply_markup=markup)
+    except Exception as e:
+        logger.error(f"[callback_menu_referral] error: {e}")
+
+
 @router.message(Command("help"))
 async def cmd_help(message: Message):
     try:
@@ -197,9 +305,11 @@ async def cmd_help(message: Message):
             "<b>💬 Chat PT AI</b>\n→ Tanya jawab seputar gym & nutrisi layaknya punya PT pribadi.\n\n"
             "<b>🔍 Scan Alat</b>\n→ Foto alat gym buat tau cara pakenya.\n\n"
             "<b>🍳 Meal Planner</b>\n→ Rekomendasi resep sesuai sisa kalori lu.\n\n"
+            "<b>🎁 Referral & Diskon</b>\n→ Ajak teman upgrade VIP, kumpulin 3/6/9 poin buat diskon VIP 30 Hari hingga Rp 15.000.\n\n"
             "<b>⚙️ Command Lain:</b>\n"
             "<code>/start</code> — Buka menu utama\n"
             "<code>/gym</code> — Langsung ke menu program gym\n"
+            "<code>/referral</code> — Cek link & poin referral lu\n"
             "<code>/stats</code> — Lihat statistik lu\n"
             "<code>/myprogress</code> — Progres sepanjang masa\n"
             "<code>/reminder</code> — Pengingat harian\n"
@@ -567,8 +677,9 @@ async def callback_menu_help(callback: CallbackQuery):
             "<b>💬 Chat PT AI</b>\n→ Tanya jawab seputar gym & nutrisi layaknya punya PT pribadi.\n\n"
             "<b>🔍 Scan Alat</b>\n→ Foto alat gym buat tau cara pakenya.\n\n"
             "<b>🍳 Meal Planner</b>\n→ Rekomendasi resep sesuai sisa kalori lu.\n\n"
+            "<b>🎁 Referral & Diskon</b>\n→ Ajak teman upgrade VIP, kumpulin 3/6/9 poin buat diskon VIP 30 Hari hingga Rp 15.000.\n\n"
             "<b>⚙️ Command Lain:</b>\n"
-            "<code>/start</code> — Buka menu utama\n<code>/gym</code> — Langsung ke menu program gym\n<code>/stats</code> — Lihat statistik lu\n<code>/myprogress</code> — Progres sepanjang masa\n<code>/reminder</code> — Pengingat harian\n<code>/cancel</code> — Batalin input yang lagi jalan"
+            "<code>/start</code> — Buka menu utama\n<code>/gym</code> — Langsung ke menu program gym\n<code>/referral</code> — Cek link & poin referral lu\n<code>/stats</code> — Lihat statistik lu\n<code>/myprogress</code> — Progres sepanjang masa\n<code>/reminder</code> — Pengingat harian\n<code>/cancel</code> — Batalin input yang lagi jalan"
         )
         builder = InlineKeyboardBuilder()
         if not is_vip: builder.button(text="💎 Coba Trial / Beli VIP", callback_data="menu_premium")
@@ -662,6 +773,7 @@ async def callback_pkg_vip14(callback: CallbackQuery):
 
         from database.queries import catat_payment_event
         await catat_payment_event(trx_id, user_id, pkg['price'], "PENDING")
+        await save_payment_metadata(trx_id, user_id, "vip14", pkg['price'], 0, pkg['price'], 0)
 
         qr_payload = result.get("qr_string") or result.get("qr_url")
         if not qr_payload:
@@ -676,7 +788,7 @@ async def callback_pkg_vip14(callback: CallbackQuery):
         teks = (
             f"💳 <b>Pembayaran {pkg['name']}</b>\n\n"
             f"📦 Nominal: <b>Rp {pkg['price']:,}</b>\n"
-            f"📋 Order ID: {trx_id}\n\n"
+            f"📋 Order ID: <code>{trx_id}</code>\n\n"
             "Silakan scan QR code di bawah untuk membayar.\n"
             "Setelah selesai, bot akan mengaktifkan VIP otomatis."
         )
@@ -703,7 +815,7 @@ async def callback_pkg_vip14(callback: CallbackQuery):
 
 @router.callback_query(F.data == "pkg_vip30")
 async def callback_pkg_vip30(callback: CallbackQuery):
-    """User pilih VIP Sultan 30 Hari - Arahkan ke pembayaran"""
+    """User pilih VIP Sultan 30 Hari - Arahkan ke pembayaran (auto diskon referral jika punya)"""
     try:
         await callback.answer("⏳ Mengambil detail paket...")
         user_id = str(callback.from_user.id)
@@ -718,14 +830,21 @@ async def callback_pkg_vip30(callback: CallbackQuery):
             await callback.answer("❌ Paket tidak ditemukan.", show_alert=True)
             return
 
+        disc = await calculate_vip30_discount(user_id, pkg['price'])
+        final_price = disc["final_price"]
+
         trx_id = str(uuid.uuid4())[:8].upper()
-        result = await create_qris_transaction(order_id=trx_id, user_id=user_id, amount=pkg['price'])
+        result = await create_qris_transaction(order_id=trx_id, user_id=user_id, amount=final_price)
         if not result:
             await callback.answer("❌ Gagal generate QRIS ke Midtrans.", show_alert=True)
             return
 
         from database.queries import catat_payment_event
-        await catat_payment_event(trx_id, user_id, pkg['price'], "PENDING")
+        await catat_payment_event(trx_id, user_id, final_price, "PENDING")
+        await save_payment_metadata(
+            trx_id, user_id, "vip30",
+            disc["original_price"], disc["discount_amount"], final_price, disc["points_to_spend"]
+        )
 
         qr_payload = result.get("qr_string") or result.get("qr_url")
         if not qr_payload:
@@ -737,10 +856,19 @@ async def callback_pkg_vip30(callback: CallbackQuery):
         qr_img.save(buf, format="PNG")
         buf.seek(0)
 
+        if disc["discount_amount"] > 0:
+            harga_block = (
+                f"🏷️ Harga Normal: <s>Rp {disc['original_price']:,}</s>\n"
+                f"🎁 Diskon Referral ({disc['points_to_spend']} poin): <b>-Rp {disc['discount_amount']:,}</b>\n"
+                f"📦 Total Bayar: <b>Rp {final_price:,}</b>\n"
+            )
+        else:
+            harga_block = f"📦 Nominal: <b>Rp {final_price:,}</b>\n"
+
         teks = (
             f"💳 <b>Pembayaran {pkg['name']}</b>\n\n"
-            f"📦 Nominal: <b>Rp {pkg['price']:,}</b>\n"
-            f"📋 Order ID: {trx_id}\n\n"
+            f"{harga_block}"
+            f"📋 Order ID: <code>{trx_id}</code>\n\n"
             "Silakan scan QR code di bawah untuk membayar.\n"
             "Setelah selesai, bot akan mengaktifkan VIP otomatis."
         )

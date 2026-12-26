@@ -13,6 +13,12 @@ from database.queries import (
     aktifkan_premium, list_payment_packages, get_payment_package
 )
 from services.payment import create_qris_transaction
+from services.referral import (
+    calculate_vip30_discount,
+    save_payment_metadata,
+    get_payment_metadata,
+    process_referral_on_vip_payment,
+)
 from config import MIDTRANS_SERVER_KEY, MIDTRANS_IS_PRODUCTION
 
 logger = logging.getLogger(__name__)
@@ -61,6 +67,7 @@ async def callback_menu_premium(callback: CallbackQuery):
                 "Terima kasih udah support GymMate! 🔥"
             )
             builder = InlineKeyboardBuilder()
+            builder.button(text="🎁 Referral & Diskon", callback_data="menu_referral")
             builder.button(text="🔙 Kembali ke Menu Utama", callback_data="menu_utama")
         else:
             packages = await list_payment_packages()
@@ -83,14 +90,24 @@ async def callback_menu_premium(callback: CallbackQuery):
                     teks += "   Akses premium 2 minggu penuh\n\n"
                     builder.button(text=f"⚡ VIP 14 Hari - Rp {pkg['price']:,}", callback_data="pay_vip14")
                 elif pkg['package_id'] == 'vip30':
-                    teks += f"👑 <b>VIP Sultan 30 Hari</b> — <b>Rp {pkg['price']:,}</b>\n"
-                    teks += "   Akses premium 1 bulan penuh (Best Value!)\n\n"
-                    builder.button(text=f"👑 VIP 30 Hari - Rp {pkg['price']:,}", callback_data="pay_vip30")
+                    disc = await calculate_vip30_discount(user_id, pkg['price'])
+                    if disc["discount_amount"] > 0:
+                        teks += (
+                            f"👑 <b>VIP Sultan 30 Hari</b> — <s>Rp {disc['original_price']:,}</s> "
+                            f"<b>Rp {disc['final_price']:,}</b> (🎁 Diskon Referral Rp {disc['discount_amount']:,}!)\n"
+                        )
+                        teks += "   Akses premium 1 bulan penuh (Best Value!)\n\n"
+                        builder.button(text=f"👑 VIP 30 Hari - Rp {disc['final_price']:,} (Diskon!)", callback_data="pay_vip30")
+                    else:
+                        teks += f"👑 <b>VIP Sultan 30 Hari</b> — <b>Rp {pkg['price']:,}</b>\n"
+                        teks += "   Akses premium 1 bulan penuh (Best Value!)\n\n"
+                        builder.button(text=f"👑 VIP 30 Hari - Rp {pkg['price']:,}", callback_data="pay_vip30")
 
             teks += "━━━━━━━━━━━━━━━━━━━━\n"
             teks += "<i>Pilih paket untuk generate QRIS pembayaran.</i>"
 
             builder.adjust(1)
+            builder.button(text="🎁 Referral & Diskon", callback_data="menu_referral")
             builder.button(text="🔙 Kembali", callback_data="menu_utama")
 
         builder.adjust(1)
@@ -102,7 +119,7 @@ async def callback_menu_premium(callback: CallbackQuery):
 
 # --- Proses pembayaran real via Midtrans (Generic) ---
 async def generate_qris_payment(callback: CallbackQuery, package_id: str, trx_id: str):
-    """Helper function untuk generate QRIS untuk package tertentu"""
+    """Helper function untuk generate QRIS untuk package tertentu (auto diskon referral untuk vip30)."""
     user_id = str(callback.from_user.id)
 
     pkg = await get_payment_package(package_id)
@@ -110,12 +127,26 @@ async def generate_qris_payment(callback: CallbackQuery, package_id: str, trx_id
         await callback.answer("❌ Paket tidak ditemukan.", show_alert=True)
         return
 
-    result = await create_qris_transaction(order_id=trx_id, user_id=user_id, amount=pkg['price'])
+    original_price = int(pkg['price'])
+    discount_amount = 0
+    points_to_spend = 0
+    final_price = original_price
+
+    if package_id == "vip30":
+        disc = await calculate_vip30_discount(user_id, original_price)
+        discount_amount = disc["discount_amount"]
+        points_to_spend = disc["points_to_spend"]
+        final_price = disc["final_price"]
+
+    result = await create_qris_transaction(order_id=trx_id, user_id=user_id, amount=final_price)
     if not result:
         await callback.answer("❌ Gagal generate QRIS ke Midtrans.", show_alert=True)
         return
 
-    await catat_payment_event(trx_id, user_id, pkg['price'], "PENDING")
+    await catat_payment_event(trx_id, user_id, final_price, "PENDING")
+    await save_payment_metadata(
+        trx_id, user_id, package_id, original_price, discount_amount, final_price, points_to_spend
+    )
 
     # ✅ FIX: Prioritaskan qr_string (payload EMVCo 000201...) buat di-encode jadi QR
     qr_payload = result.get("qr_string") or result.get("qr_url")
@@ -128,9 +159,18 @@ async def generate_qris_payment(callback: CallbackQuery, package_id: str, trx_id
     qr_img.save(buf, format="PNG")
     buf.seek(0)
 
+    if discount_amount > 0:
+        harga_block = (
+            f"🏷️ Harga Normal: <s>Rp {original_price:,}</s>\n"
+            f"🎁 Diskon Referral ({points_to_spend} poin): <b>-Rp {discount_amount:,}</b>\n"
+            f"📦 Total Bayar: <b>Rp {final_price:,}</b>\n"
+        )
+    else:
+        harga_block = f"📦 Nominal: <b>Rp {final_price:,}</b>\n"
+
     teks = (
         f"💳 <b>Pembayaran {pkg['name']}</b>\n\n"
-        f"📦 Nominal: <b>Rp {pkg['price']:,}</b>\n"
+        f"{harga_block}"
         f"📋 Order ID: <code>{trx_id}</code>\n\n"
         "Silakan scan QR code di bawah untuk membayar.\n"
         "Setelah selesai, bot akan mengaktifkan VIP otomatis."
@@ -241,22 +281,29 @@ async def callback_check_status(callback: CallbackQuery):
         except Exception as e:
             logger.warning(f"⚠️ Cek status Midtrans error: {e}")
 
-        # Tentukan durasi paket dari amount
-        pkg = None
-        pkg_type = "vip30"
-        if amount == 25000:
-            pkg = await get_payment_package("vip14")
-            pkg_type = "vip14"
-        elif amount in (49000, 50000):
-            pkg = await get_payment_package("vip30")
+        # Tentukan durasi paket dari metadata order terlebih dahulu (agar diskon 44k/39k/34k tetap jadi vip30)
+        meta = await get_payment_metadata(trx_id)
+        if meta and meta.get("package_id"):
+            pkg_type = meta["package_id"]
+            pkg = await get_payment_package(pkg_type)
+            days = pkg['days_valid'] if pkg else (14 if pkg_type == "vip14" else 30)
+        else:
+            pkg = None
             pkg_type = "vip30"
-        days = pkg['days_valid'] if pkg else (14 if amount == 25000 else 30)
+            if amount == 25000:
+                pkg = await get_payment_package("vip14")
+                pkg_type = "vip14"
+            elif amount in (34000, 39000, 44000, 49000, 50000):
+                pkg = await get_payment_package("vip30")
+                pkg_type = "vip30"
+            days = pkg['days_valid'] if pkg else (14 if amount == 25000 else 30)
 
         builder = InlineKeyboardBuilder()
         if status == "SUCCESS":
             claimed = await claim_payment_success(trx_id, user_id, amount)
             if claimed:
                 await aktifkan_premium(user_id, days=days, package_type=pkg_type)
+                await process_referral_on_vip_payment(user_id, trx_id, bot=callback.bot)
                 logger.info(f"✅ VIP aktif manual via tombol cek status: user {user_id}, order {trx_id}, {days} hari")
 
             is_premium2, expired_at2 = await get_user_premium_status(user_id)

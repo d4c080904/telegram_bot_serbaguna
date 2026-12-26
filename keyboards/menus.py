@@ -10,7 +10,7 @@ def buat_menu_utama(user_id: str, webapp_url: str, is_vip: bool = False):
     builder.button(text="🔍 Scan Alat Gym", callback_data="menu_scan_alat")
     builder.button(text="🍳 Meal Planner", callback_data="menu_meal_planner")
     builder.button(text="📄 Laporan PDF", callback_data="menu_export")
-    
+
     # ✅ FIX: Cuma nampilin Web Dashboard kalau VIP/Admin.
     # Tombol Premium dihapus dari sini.
     if is_vip:
@@ -21,8 +21,9 @@ def buat_menu_utama(user_id: str, webapp_url: str, is_vip: bool = False):
     if str(user_id) == str(ADMIN_ID):
         builder.button(text="🔐 Admin Panel", callback_data="admin_dash")
 
-    # Tambahkan tombol Pengingat Custom
+    # Tambahkan tombol Pengingat Custom & Referral
     builder.button(text="🕰️ Pengingat Custom", callback_data="menu_custom_reminder")
+    builder.button(text="🎁 Referral & Diskon", callback_data="menu_referral")
 
     builder.button(text="📊 Statistik", callback_data="menu_stats")
     builder.button(text="❓ Bantuan", callback_data="menu_help")
