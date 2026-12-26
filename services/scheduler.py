@@ -242,27 +242,33 @@ async def check_and_notify_expired_users():
 async def _generate_weekly_ai_feedback(summary: dict) -> str:
     """Buat evaluasi singkat ala PT AI dalam bahasa Indonesia santai (plain text)."""
     fallback = (
-        f"Mantap konsistensinya {summary['days_active']}/7 hari aktif minggu ini! "
-        f"Minggu depan jaga terus catatan makan, minum minimal 2L/hari, dan targetin minimal "
-        f"{max(summary['workout_count'] + 1, 3)} sesi latihan ya bro."
+        f"Mantap udah mulai catat {summary['days_active']}/7 hari minggu ini bro! "
+        f"Minggu depan coba lebih rutin catat makan, jaga minum minimal 2L/hari, dan gas minimal "
+        f"{max(summary['workout_count'] + 1, 3)} sesi latihan ya."
     )
     api_key = os.getenv("GROQ_API_KEY")
     models = get_groq_models()
     if not api_key or not models:
         return fallback
 
-    prompt = (
-        "Kamu adalah Personal Trainer AI GymMate yang suportif, santai pakai bahasa Indonesia ('bro/lu'), "
-        "ringkas, dan tajam. Buat evaluasi mingguan 2-3 kalimat saja (tanpa markdown, tanpa bullet, tanpa simbol * atau #) "
-        "berdasarkan data 7 hari terakhir user:\n"
+    system_prompt = (
+        "Kamu adalah Personal Trainer AI di GymMate Indonesia. "
+        "Gaya bicaramu santai, akrab, suportif, dan to-the-point seperti coach gym di Indonesia "
+        "(wajib pakai sapaan 'lu/bro', DILARANG keras pakai kata formal 'Anda' atau kalimat terjemahan kaku). "
+        "Tulis persis 2 sampai 3 kalimat pendek yang utuh dalam 1 paragraf teks biasa "
+        "(tanpa markdown, tanpa simbol * atau #, tanpa bullet, tanpa label 'Pujian:' atau 'Saran:'). "
+        "Kalimat pertama beri apresiasi jujur sesuai angka user; kalimat berikutnya beri 1 saran konkret yang gampang dieksekusi minggu depan."
+    )
+
+    user_prompt = (
+        "Data 7 hari terakhir user:\n"
         f"- Nama: {summary['nama']}\n"
         f"- Target: {summary['target_goal']} (target berat: {summary['target_weight'] or 'belum diisi'} kg)\n"
         f"- Hari aktif mencatat: {summary['days_active']}/7 hari (streak: {summary['streak']} hari)\n"
         f"- Rata-rata kalori/hari aktif: {summary['avg_kalori']} kcal, protein: {summary['avg_protein']} g\n"
         f"- Rata-rata air/hari aktif: {summary['avg_water_ml']} ml\n"
         f"- Total sesi workout: {summary['workout_count']} kali ({summary['total_burned']} kcal terbakar)\n"
-        f"- Perubahan berat 7 hari: {summary['start_weight']} -> {summary['end_weight']} kg (selisih: {summary['weight_diff']})\n"
-        "Berikan 1 pujian spesifik + 1 saran konkret untuk minggu depan."
+        f"- Perubahan berat 7 hari: {summary['start_weight']} -> {summary['end_weight']} kg (selisih: {summary['weight_diff']})"
     )
 
     client = AsyncGroq(api_key=api_key)
@@ -270,11 +276,15 @@ async def _generate_weekly_ai_feedback(summary: dict) -> str:
         try:
             resp = await client.chat.completions.create(
                 model=model_name,
-                messages=[{"role": "user", "content": prompt}],
-                temperature=0.6,
-                max_tokens=180,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                temperature=0.5,
+                max_tokens=700,
             )
             content = (resp.choices[0].message.content or "").strip()
+            content = content.replace("**", "").replace("*", "").replace("#", "").strip()
             if content:
                 return content
         except Exception as e:
