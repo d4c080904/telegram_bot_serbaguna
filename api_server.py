@@ -50,6 +50,12 @@ from services.ai import analisis_foto_makanan, analisis_teks_makanan, estimasi_k
 from services.pt_chat import proses_chat_pt_core
 from services.barcode_scanner import decode_barcode, get_product_from_openfoodfacts
 from services.pdf_generator import buat_laporan_pdf
+from services.referral import (
+    calculate_vip30_discount,
+    save_payment_metadata,
+    get_payment_metadata,
+    process_referral_on_vip_payment,
+)
 from config import (
     WEBHOOK_SECRET, MIDTRANS_SERVER_KEY, MIDTRANS_SIGNATURE_SECRET,
     MIDTRANS_IS_PRODUCTION, ADMIN_ID
@@ -232,17 +238,24 @@ async def webhook_qris(request: Request):
                 logger.info(f"🔁 Webhook: Order {order_id} sudah diproses request lain, diabaikan")
                 return {"status": "ignored", "message": "Already processed"}
 
-            pkg = None
-            pkg_type = "vip30"
-            if amount == 25000:
-                pkg = await get_payment_package("vip14")
-                pkg_type = "vip14"
-            elif amount in (49000, 50000):
-                pkg = await get_payment_package("vip30")
+            meta = await get_payment_metadata(order_id)
+            if meta and meta.get("package_id"):
+                pkg_type = meta["package_id"]
+                pkg = await get_payment_package(pkg_type)
+                days = pkg["days_valid"] if pkg else (14 if pkg_type == "vip14" else 30)
+            else:
+                pkg = None
                 pkg_type = "vip30"
-            days = pkg["days_valid"] if pkg else (14 if amount == 25000 else 30)
+                if amount == 25000:
+                    pkg = await get_payment_package("vip14")
+                    pkg_type = "vip14"
+                elif amount in (34000, 39000, 44000, 49000, 50000):
+                    pkg = await get_payment_package("vip30")
+                    pkg_type = "vip30"
+                days = pkg["days_valid"] if pkg else (14 if amount == 25000 else 30)
 
             await aktifkan_premium(user_id, days=days, package_type=pkg_type)
+            await process_referral_on_vip_payment(user_id, order_id, bot=bot)
             logger.info(f"✅ VIP aktif {days} hari untuk user {user_id} (order {order_id}, amount {amount})")
             return {"status": "success", "message": f"VIP Activated ({days} days)"}
         else:
@@ -483,9 +496,11 @@ async def delete_log(request: Request, log_type: str, log_id: int):
 
 @app.get("/api/payment/packages")
 async def api_payment_packages(request: Request):
-    await get_authenticated_user(request)
+    user_id = await get_authenticated_user(request)
     packages = await list_payment_packages()
-    return {"packages": packages}
+    vip30 = next((p for p in packages if p["package_id"] == "vip30"), None)
+    referral_discount = await calculate_vip30_discount(user_id, vip30["price"]) if vip30 else None
+    return {"packages": packages, "referral_discount": referral_discount}
 
 @app.post("/api/payment/create")
 async def api_create_payment(request: Request):
@@ -497,20 +512,38 @@ async def api_create_payment(request: Request):
     if not pkg:
         raise HTTPException(status_code=404, detail="Paket tidak ditemukan")
 
+    original_price = int(pkg["price"])
+    discount_amount = 0
+    points_to_spend = 0
+    final_price = original_price
+
+    if package_id == "vip30":
+        disc = await calculate_vip30_discount(user_id, original_price)
+        discount_amount = disc["discount_amount"]
+        points_to_spend = disc["points_to_spend"]
+        final_price = disc["final_price"]
+
     order_id = str(uuid.uuid4())[:8].upper()
 
     from services.payment import create_qris_transaction
-    result = await create_qris_transaction(order_id=order_id, user_id=user_id, amount=pkg['price'])
+    result = await create_qris_transaction(order_id=order_id, user_id=user_id, amount=final_price)
     if not result:
         raise HTTPException(status_code=500, detail="Gagal generate transaksi Midtrans")
 
-    await catat_payment_event(order_id, user_id, pkg['price'], "PENDING")
+    await catat_payment_event(order_id, user_id, final_price, "PENDING")
+    await save_payment_metadata(
+        order_id, user_id, package_id, original_price, discount_amount, final_price, points_to_spend
+    )
 
     return {
         "order_id": order_id,
         "qr_url": result.get("qr_url"),
         "qr_string": result.get("qr_string"),
         "package": pkg,
+        "original_price": original_price,
+        "discount_amount": discount_amount,
+        "final_price": final_price,
+        "points_to_spend": points_to_spend,
     }
 
 @app.post("/api/payment/check")
@@ -564,17 +597,24 @@ async def api_check_payment(request: Request):
         if not claimed:
             return {"status": "success", "message": "VIP sudah aktif"}
 
-        pkg = None
-        pkg_type = "vip30"
-        if amount == 25000:
-            pkg = await get_payment_package("vip14")
-            pkg_type = "vip14"
-        elif amount in (49000, 50000):
-            pkg = await get_payment_package("vip30")
+        meta = await get_payment_metadata(order_id)
+        if meta and meta.get("package_id"):
+            pkg_type = meta["package_id"]
+            pkg = await get_payment_package(pkg_type)
+            days = pkg['days_valid'] if pkg else (14 if pkg_type == "vip14" else 30)
+        else:
+            pkg = None
             pkg_type = "vip30"
-        days = pkg['days_valid'] if pkg else (14 if amount == 25000 else 30)
+            if amount == 25000:
+                pkg = await get_payment_package("vip14")
+                pkg_type = "vip14"
+            elif amount in (34000, 39000, 44000, 49000, 50000):
+                pkg = await get_payment_package("vip30")
+                pkg_type = "vip30"
+            days = pkg['days_valid'] if pkg else (14 if amount == 25000 else 30)
 
         await aktifkan_premium(user_id, days=days, package_type=pkg_type)
+        await process_referral_on_vip_payment(user_id, order_id, bot=bot)
         logger.info(f"✅ VIP aktif via /api/payment/check: user {user_id}, order {order_id}, {days} hari")
         return {"status": "success", "message": f"VIP Activated ({days} days)"}
 
