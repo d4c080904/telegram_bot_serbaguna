@@ -56,6 +56,7 @@ from services.referral import (
     get_payment_metadata,
     process_referral_on_vip_payment,
 )
+from services.timezone import set_user_timezone
 from config import (
     WEBHOOK_SECRET, MIDTRANS_SERVER_KEY, MIDTRANS_SIGNATURE_SECRET,
     MIDTRANS_IS_PRODUCTION, ADMIN_ID
@@ -137,13 +138,14 @@ async def get_vip_user(request: Request) -> str:
 
 
 # ==========================================
-# --- ANTI-BANDEL: CAPTURE IP + FINGERPRINT ---
+# --- ANTI-BANDEL: CAPTURE IP + FINGERPRINT + AUTO-TIMEZONE ---
 # ==========================================
 @app.post("/api/user/client-info")
 async def api_client_info(request: Request):
     user_id = await get_vip_user(request)
     data = await request.json()
     fingerprint = data.get("fingerprint")
+    tz_raw = data.get("timezone")
 
     client_ip = request.headers.get("cf-connecting-ip") or (request.client.host if request.client else None)
     if not client_ip:
@@ -166,6 +168,12 @@ async def api_client_info(request: Request):
     if is_trial:
         await record_trial_claim(str(user_id), client_ip, fingerprint)
         await set_user_trial_ip(str(user_id), client_ip, fingerprint)
+
+    if tz_raw:
+        try:
+            await set_user_timezone(str(user_id), tz_raw, is_manual=False)
+        except Exception as tz_err:
+            logger.warning(f"⚠️ Gagal simpan auto-timezone untuk user {user_id}: {tz_err}")
 
     return {"status": "ok"}
 

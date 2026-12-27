@@ -19,12 +19,13 @@ from database.queries import (
     get_user_weekly_summary,
 )
 from services.ai import get_groq_models
+from services.timezone import get_all_user_timezones, now_in_tz
 from config import ADMIN_ID
 from bot_instance import bot
 
 logger = logging.getLogger(__name__)
 
-# Kunci timezone ke WIB (Asia/Jakarta), tidak bergantung pada timezone sistem VPS
+# Kunci timezone scheduler utama ke WIB (Asia/Jakarta), tidak bergantung pada timezone sistem VPS
 scheduler = AsyncIOScheduler(timezone="Asia/Jakarta")
 WIB = scheduler.timezone
 
@@ -372,9 +373,9 @@ async def send_weekly_ai_review(target_user_id: str = None):
 
 
 async def check_and_send_custom_reminders():
-    """Cek setiap menit (WIB): kirim pengingat custom + cek H-1 hampir habis + cek user baru expired."""
-    now_hhmm = datetime.now(WIB).strftime("%H:%M")
+    """Cek setiap menit: kirim pengingat custom sesuai zona waktu masing-masing user (WIB/WITA/WIT) + H-1 + expired."""
     users = await get_users_for_custom_reminder()
+    tz_map = await get_all_user_timezones()
 
     for user_row in users:
         user_id = None
@@ -391,12 +392,15 @@ async def check_and_send_custom_reminders():
                 waktu_siang = _normalize_hhmm(user_row.get("reminder_time_siang"), "13:00")
                 waktu_malam = _normalize_hhmm(user_row.get("reminder_time_malam"), "20:00")
 
+            tz_info = tz_map.get(user_id, {"tz_name": "Asia/Jakarta", "tz_label": "WIB"})
+            user_hhmm = now_in_tz(tz_info["tz_name"]).strftime("%H:%M")
+
             contexts_to_send = []
-            if now_hhmm == waktu_pagi:
+            if user_hhmm == waktu_pagi:
                 contexts_to_send.append("pagi")
-            if now_hhmm == waktu_siang:
+            if user_hhmm == waktu_siang:
                 contexts_to_send.append("siang")
-            if now_hhmm == waktu_malam:
+            if user_hhmm == waktu_malam:
                 contexts_to_send.append("malam")
 
             for ctx in contexts_to_send:
@@ -407,7 +411,7 @@ async def check_and_send_custom_reminders():
                     parse_mode="HTML",
                     reply_markup=markup,
                 )
-                logger.info(f"⏰ Reminder {ctx} ({now_hhmm} WIB) terkirim ke {user_id}")
+                logger.info(f"⏰ Reminder {ctx} ({user_hhmm} {tz_info['tz_label']}) terkirim ke {user_id}")
         except Exception as e:
             logger.error(f"Gagal kirim custom reminder ke {user_id}: {e}")
 
@@ -446,7 +450,7 @@ async def run_auto_cleanup_trials():
 
 
 def start_scheduler():
-    # Cek custom reminder + notif H-1 + notif expired tiap menit dalam timezone WIB (Asia/Jakarta)
+    # Cek custom reminder (WIB/WITA/WIT) + notif H-1 + notif expired tiap menit
     scheduler.add_job(
         check_and_send_custom_reminders,
         CronTrigger(minute="*", timezone=WIB),
@@ -481,5 +485,5 @@ def start_scheduler():
 
     scheduler.start()
     logger.info(
-        f"✅ Scheduler WIB ({WIB}) aktif: Custom Reminder, H-1 & Expired Notif per-menit, Weekly AI Review (Minggu 20:00 WIB), Auto-cut VIP (00:05 WIB), Auto-cleanup Trial (03:00 WIB)"
+        f"✅ Scheduler WIB ({WIB}) aktif: Custom Reminder (WIB/WITA/WIT), H-1 & Expired Notif per-menit, Weekly AI Review (Minggu 20:00 WIB), Auto-cut VIP (00:05 WIB), Auto-cleanup Trial (03:00 WIB)"
     )

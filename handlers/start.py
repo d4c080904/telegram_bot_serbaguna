@@ -27,6 +27,7 @@ from services.referral import (
     calculate_vip30_discount,
     save_payment_metadata,
 )
+from services.timezone import get_user_timezone, set_user_timezone
 from config import ADMIN_ID, WEBAPP_URL
 
 logger = logging.getLogger(__name__)
@@ -134,12 +135,15 @@ async def _build_referral_menu(user_id: str, bot):
 
 
 async def _build_custom_reminder_menu(user_id: str):
-    """Susun teks & keyboard menu Pengingat Custom (WIB)."""
+    """Susun teks & keyboard menu Pengingat Custom + Zona Waktu (WIB/WITA/WIT)."""
     times = await get_user_reminder_times(user_id) or {
         "pagi": "08:00",
         "siang": "13:00",
         "malam": "20:00",
     }
+    tz_info = await get_user_timezone(user_id)
+    tz_label = tz_info["tz_label"]
+
     enabled = True
     try:
         async with await get_db() as conn:
@@ -156,22 +160,26 @@ async def _build_custom_reminder_menu(user_id: str):
     toggle_label = "🔕 Matikan Pengingat" if enabled else "🔔 Nyalakan Pengingat"
 
     teks = (
-        "🕰️ <b>PENGINGAT CUSTOM (WIB)</b>\n"
+        f"🕰️ <b>PENGINGAT CUSTOM ({tz_label})</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
-        f"Status: {status_str}\n\n"
-        f"🌅 Pagi (Sarapan): <b>{times['pagi']} WIB</b>\n"
-        f"☀️ Siang (Makan Siang): <b>{times['siang']} WIB</b>\n"
-        f"🌙 Malam (Closing): <b>{times['malam']} WIB</b>\n\n"
-        "<i>Pilih jadwal yang mau lu ubah di bawah:</i>"
+        f"Status: {status_str}\n"
+        f"🌍 Zona Waktu: <b>{tz_label}</b> ({tz_info['tz_name']})\n\n"
+        f"🌅 Pagi (Sarapan): <b>{times['pagi']} {tz_label}</b>\n"
+        f"☀️ Siang (Makan Siang): <b>{times['siang']} {tz_label}</b>\n"
+        f"🌙 Malam (Closing): <b>{times['malam']} {tz_label}</b>\n\n"
+        "<i>Pilih jadwal atau zona waktu yang mau lu ubah di bawah:</i>"
     )
 
     builder = InlineKeyboardBuilder()
     builder.button(text=f"🌅 Ganti Pagi ({times['pagi']})", callback_data="set_reminder_pagi")
     builder.button(text=f"☀️ Ganti Siang ({times['siang']})", callback_data="set_reminder_siang")
     builder.button(text=f"🌙 Ganti Malam ({times['malam']})", callback_data="set_reminder_malam")
+    builder.button(text=("✅ WIB" if tz_label == "WIB" else "WIB"), callback_data="set_tz_wib")
+    builder.button(text=("✅ WITA" if tz_label == "WITA" else "WITA"), callback_data="set_tz_wita")
+    builder.button(text=("✅ WIT" if tz_label == "WIT" else "WIT"), callback_data="set_tz_wit")
     builder.button(text=toggle_label, callback_data="toggle_reminder_btn")
     builder.button(text="🔙 Kembali ke Menu Utama", callback_data="menu_utama")
-    builder.adjust(1)
+    builder.adjust(1, 1, 1, 3, 1, 1)
     return teks, builder.as_markup()
 
 
@@ -301,7 +309,7 @@ async def cmd_help(message: Message):
             "━━━━━━━━━━━━━━━━━━━━\n\n"
             "<b>🍎 Kalori & Gula</b>\n→ Foto makanan buat hitung kalori otomatis.\n→ Bisa reply pesan hasil foto buat koreksi porsi.\n\n"
             "<b>💧 Progress & Air</b>\n→ Catat minum air & berat badan harian.\n\n"
-            "<b>💪 Program Gym</b>\n→ Bikin program latihan (Noob/Pro).\n→ Catat log latihan harian.\n\n"
+            "<b>💪 Program Gym & PR Tracker</b>\n→ Bikin program latihan (Noob/Pro).\n→ Catat beban & rekor PR pakai <code>/pr Bench Press 80kg 4x8</code>.\n\n"
             "<b>💬 Chat PT AI</b>\n→ Tanya jawab seputar gym & nutrisi layaknya punya PT pribadi.\n\n"
             "<b>🔍 Scan Alat</b>\n→ Foto alat gym buat tau cara pakenya.\n\n"
             "<b>🍳 Meal Planner</b>\n→ Rekomendasi resep sesuai sisa kalori lu.\n\n"
@@ -309,10 +317,11 @@ async def cmd_help(message: Message):
             "<b>⚙️ Command Lain:</b>\n"
             "<code>/start</code> — Buka menu utama\n"
             "<code>/gym</code> — Langsung ke menu program gym\n"
+            "<code>/pr</code> — Catat beban & cek rekor PR\n"
             "<code>/referral</code> — Cek link & poin referral lu\n"
             "<code>/stats</code> — Lihat statistik lu\n"
             "<code>/myprogress</code> — Progres sepanjang masa\n"
-            "<code>/reminder</code> — Pengingat harian\n"
+            "<code>/reminder</code> — Pengingat harian & zona waktu (WIB/WITA/WIT)\n"
             "<code>/cancel</code> — Batalin input yang lagi jalan"
         )
 
@@ -337,7 +346,7 @@ async def cmd_reminder(message: Message):
 
 
 # ==========================================
-# --- CUSTOM REMINDER HANDLERS (WIB) ---
+# --- CUSTOM REMINDER & TIMEZONE HANDLERS ---
 # ==========================================
 
 @router.callback_query(F.data.in_({"menu_reminder", "menu_custom_reminder", "custom_reminder", "pengingat_custom"}))
@@ -353,6 +362,23 @@ async def callback_menu_reminder(callback: CallbackQuery):
             await callback.message.answer(teks, parse_mode="HTML", reply_markup=markup)
     except Exception as e:
         logger.error(f"[callback_menu_reminder] error: {e}")
+
+
+@router.callback_query(F.data.in_({"set_tz_wib", "set_tz_wita", "set_tz_wit"}))
+async def callback_set_timezone(callback: CallbackQuery):
+    try:
+        user_id = str(callback.from_user.id)
+        tz_key = callback.data.replace("set_tz_", "")
+        saved = await set_user_timezone(user_id, tz_key, is_manual=True)
+        await callback.answer(f"✅ Zona waktu diubah ke {saved['tz_label']}!")
+        teks, markup = await _build_custom_reminder_menu(user_id)
+        try:
+            await callback.message.edit_text(teks, parse_mode="HTML", reply_markup=markup)
+        except Exception:
+            await callback.message.answer(teks, parse_mode="HTML", reply_markup=markup)
+    except Exception as e:
+        logger.error(f"[callback_set_timezone] error: {e}")
+        await callback.answer("❌ Gagal mengubah zona waktu.", show_alert=True)
 
 
 @router.callback_query(F.data == "toggle_reminder_btn")
@@ -378,6 +404,7 @@ async def callback_set_reminder_time(callback: CallbackQuery):
         context = callback.data.replace("set_reminder_", "")
         label_map = {"pagi": "🌅 Pagi", "siang": "☀️ Siang", "malam": "🌙 Malam"}
         contoh_map = {"pagi": "07:30", "siang": "12:30", "malam": "20:30"}
+        tz_info = await get_user_timezone(user_id)
 
         await save_wizard_state(user_id, "custom_reminder", "input_time", {"context": context})
 
@@ -387,7 +414,7 @@ async def callback_set_reminder_time(callback: CallbackQuery):
 
         teks = (
             f"🕰️ <b>ATUR WAKTU PENGINGAT {label_map.get(context, context).upper()}</b>\n\n"
-            f"Ketik jam baru dalam format <b>HH:MM (WIB)</b>.\n"
+            f"Ketik jam baru dalam format <b>HH:MM ({tz_info['tz_label']})</b>.\n"
             f"Contoh: <code>{contoh_map.get(context, '08:00')}</code>\n\n"
             "<i>Ketik /cancel atau pencet tombol Batal di bawah kalau gak jadi.</i>"
         )
@@ -417,12 +444,14 @@ async def proses_custom_reminder_wizard(message: Message, wizard: dict):
     user_id = str(message.from_user.id)
     teks = message.text.strip().replace(".", ":")
     context = (wizard.get("data") or {}).get("context", "pagi")
+    tz_info = await get_user_timezone(user_id)
+    tz_label = tz_info["tz_label"]
 
     match = re.fullmatch(r"(\d{1,2}):(\d{2})", teks)
     if not match:
         await message.reply(
             "❌ Format jam salah bro.\n\n"
-            "Ketik dengan format <b>HH:MM</b> (WIB), contoh: <code>07:30</code> atau <code>20:00</code>.\n"
+            f"Ketik dengan format <b>HH:MM</b> ({tz_label}), contoh: <code>07:30</code> atau <code>20:00</code>.\n"
             "<i>Atau ketik /cancel untuk batal.</i>",
             parse_mode="HTML",
         )
@@ -432,7 +461,7 @@ async def proses_custom_reminder_wizard(message: Message, wizard: dict):
     menit = int(match.group(2))
     if not (0 <= jam <= 23 and 0 <= menit <= 59):
         await message.reply(
-            "❌ Jam harus antara <b>00:00</b> sampai <b>23:59</b> WIB ya bro.",
+            f"❌ Jam harus antara <b>00:00</b> sampai <b>23:59</b> {tz_label} ya bro.",
             parse_mode="HTML",
         )
         return
@@ -459,7 +488,7 @@ async def proses_custom_reminder_wizard(message: Message, wizard: dict):
     builder.adjust(1)
 
     await message.reply(
-        f"✅ Jadwal pengingat <b>{label_map.get(context, context)}</b> berhasil diubah jadi <b>{waktu_rapi} WIB</b>!",
+        f"✅ Jadwal pengingat <b>{label_map.get(context, context)}</b> berhasil diubah jadi <b>{waktu_rapi} {tz_label}</b>!",
         parse_mode="HTML",
         reply_markup=builder.as_markup(),
     )
@@ -673,13 +702,13 @@ async def callback_menu_help(callback: CallbackQuery):
             "━━━━━━━━━━━━━━━━━━━━\n\n"
             "<b>🍎 Kalori & Gula</b>\n→ Foto makanan buat hitung kalori otomatis.\n→ Bisa reply pesan hasil foto buat koreksi porsi.\n\n"
             "<b>💧 Progress & Air</b>\n→ Catat minum air & berat badan harian.\n\n"
-            "<b>💪 Program Gym</b>\n→ Bikin program latihan (Noob/Pro).\n→ Catat log latihan harian.\n\n"
+            "<b>💪 Program Gym & PR Tracker</b>\n→ Bikin program latihan (Noob/Pro).\n→ Catat beban & rekor PR pakai <code>/pr Bench Press 80kg 4x8</code>.\n\n"
             "<b>💬 Chat PT AI</b>\n→ Tanya jawab seputar gym & nutrisi layaknya punya PT pribadi.\n\n"
             "<b>🔍 Scan Alat</b>\n→ Foto alat gym buat tau cara pakenya.\n\n"
             "<b>🍳 Meal Planner</b>\n→ Rekomendasi resep sesuai sisa kalori lu.\n\n"
             "<b>🎁 Referral & Diskon</b>\n→ Ajak teman upgrade VIP, kumpulin 3/6/9 poin buat diskon VIP 30 Hari hingga Rp 15.000.\n\n"
             "<b>⚙️ Command Lain:</b>\n"
-            "<code>/start</code> — Buka menu utama\n<code>/gym</code> — Langsung ke menu program gym\n<code>/referral</code> — Cek link & poin referral lu\n<code>/stats</code> — Lihat statistik lu\n<code>/myprogress</code> — Progres sepanjang masa\n<code>/reminder</code> — Pengingat harian\n<code>/cancel</code> — Batalin input yang lagi jalan"
+            "<code>/start</code> — Buka menu utama\n<code>/gym</code> — Langsung ke menu program gym\n<code>/pr</code> — Catat beban & cek rekor PR\n<code>/referral</code> — Cek link & poin referral lu\n<code>/stats</code> — Lihat statistik lu\n<code>/myprogress</code> — Progres sepanjang masa\n<code>/reminder</code> — Pengingat harian & zona waktu (WIB/WITA/WIT)\n<code>/cancel</code> — Batalin input yang lagi jalan"
         )
         builder = InlineKeyboardBuilder()
         if not is_vip: builder.button(text="💎 Coba Trial / Beli VIP", callback_data="menu_premium")

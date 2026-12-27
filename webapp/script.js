@@ -477,7 +477,7 @@ async function clearChat() {
     await fetch('/api/chat/clear', { method: 'DELETE', headers }); loadChatHistory();
 }
 
-// ===== CAPTURE IP + FINGERPRINT PADA FIRST OPEN =====
+// ===== CAPTURE IP + FINGERPRINT + AUTO-TIMEZONE PADA FIRST OPEN =====
 const capture_ip_fingerprint = async () => {
     try {
         let fp = localStorage.getItem('gymmate_fingerprint');
@@ -486,10 +486,17 @@ const capture_ip_fingerprint = async () => {
             localStorage.setItem('gymmate_fingerprint', fp);
         }
 
+        let detectedTz = 'Asia/Jakarta';
+        try {
+            detectedTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Jakarta';
+        } catch (tzErr) {
+            detectedTz = 'Asia/Jakarta';
+        }
+
         await fetch('/api/user/client-info', {
             method: 'POST',
             headers: { ...headers, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ fingerprint: fp })
+            body: JSON.stringify({ fingerprint: fp, timezone: detectedTz })
         });
     } catch (err) {
         console.error('IP/Fingerprint capture failed:', err);
