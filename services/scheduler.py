@@ -1,6 +1,7 @@
 import html
 import logging
 import os
+import re
 from datetime import datetime
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -28,6 +29,79 @@ logger = logging.getLogger(__name__)
 # Kunci timezone scheduler utama ke WIB (Asia/Jakarta), tidak bergantung pada timezone sistem VPS
 scheduler = AsyncIOScheduler(timezone="Asia/Jakarta")
 WIB = scheduler.timezone
+
+_EN_STOPWORDS = {
+    "the", "and", "for", "with", "your", "his", "her", "this", "that", "from",
+    "have", "has", "been", "however", "since", "let's", "looks", "around",
+    "need", "make", "sure", "should", "would", "could", "also", "very", "into",
+    "only", "days", "past", "seven", "shoutout", "staying", "friend", "consuming",
+    "calories", "neglecting", "hydration", "exercise", "exercising", "progress",
+}
+_ID_MARKERS = {
+    "yang", "dan", "lu", "bro", "minggu", "hari", "ini", "buat", "biar", "udah",
+    "bisa", "coba", "tetap", "jangan", "makan", "air", "latihan", "kalori",
+    "berat", "semangat", "mantap", "depan", "lebih", "belum", "lagi", "banget",
+    "aja", "nih", "ya", "yuk", "catat", "minum", "tambahin", "jaga", "rutin",
+}
+
+
+def _strip_reasoning_tags(text: str) -> str:
+    """Buang blok <think>...</think> dan markdown agar output bersih."""
+    cleaned = re.sub(r"<think>.*?</think>", "", text or "", flags=re.DOTALL | re.IGNORECASE)
+    cleaned = cleaned.replace("**", "").replace("*", "").replace("#", "")
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned
+
+
+def _is_indonesian_text(text: str) -> bool:
+    """Pastikan output benar-benar Bahasa Indonesia, bukan bocoran bahasa Inggris."""
+    if not text or len(text) < 20:
+        return False
+    tokens = re.findall(r"[a-zA-Z']+", text.lower())
+    if not tokens:
+        return False
+    en_hits = sum(1 for t in tokens if t in _EN_STOPWORDS)
+    id_hits = sum(1 for t in tokens if t in _ID_MARKERS)
+    if en_hits >= 3:
+        return False
+    if id_hits < 2:
+        return False
+    return True
+
+
+def _prioritize_id_models(models: list) -> list:
+    """Dahulukan model non-reasoning yang kuat Bahasa Indonesia (Llama) sebelum model reasoning."""
+    reasoning_keywords = ("gpt-oss", "qwen", "deepseek", "-r1", "reason")
+    non_reasoning = [m for m in models if not any(k in m.lower() for k in reasoning_keywords)]
+    reasoning = [m for m in models if any(k in m.lower() for k in reasoning_keywords)]
+    return non_reasoning + reasoning
+
+
+def _build_personalized_id_fallback(summary: dict) -> str:
+    """Fallback 100% Bahasa Indonesia santai yang tetap menyesuaikan data user."""
+    days = summary.get("days_active", 0)
+    avg_cal = summary.get("avg_kalori", 0)
+    avg_prot = summary.get("avg_protein", 0)
+    avg_water = summary.get("avg_water_ml", 0)
+    workouts = summary.get("workout_count", 0)
+
+    kalimat_1 = (
+        f"Mantap bro, minggu ini lu udah catat {days}/7 hari dengan rata-rata "
+        f"{avg_cal:,} kcal dan {avg_prot}g protein per hari."
+    )
+    saran = []
+    if avg_water < 1500:
+        saran.append("naikin minum air minimal 2L/hari")
+    if workouts < 2:
+        saran.append(f"gas minimal {max(workouts + 2, 3)} sesi latihan")
+    if days < 5:
+        saran.append("lebih rutin catat makan tiap hari biar streak makin panjang")
+
+    if not saran:
+        kalimat_2 = "Konsistensi lu udah keren banget, tinggal pertahanin ritme ini di minggu depan biar progresnya makin kerasa!"
+    else:
+        kalimat_2 = f"Minggu depan fokus {', dan '.join(saran[:2])} ya biar progres target lu makin kerasa!"
+    return f"{kalimat_1} {kalimat_2}"
 
 
 def _normalize_hhmm(val: str, default: str) -> str:
@@ -241,28 +315,24 @@ async def check_and_notify_expired_users():
 
 
 async def _generate_weekly_ai_feedback(summary: dict) -> str:
-    """Buat evaluasi singkat ala PT AI dalam bahasa Indonesia santai (plain text)."""
-    fallback = (
-        f"Mantap udah mulai catat {summary['days_active']}/7 hari minggu ini bro! "
-        f"Minggu depan coba lebih rutin catat makan, jaga minum minimal 2L/hari, dan gas minimal "
-        f"{max(summary['workout_count'] + 1, 3)} sesi latihan ya."
-    )
+    """Buat evaluasi singkat ala PT AI dalam 100% Bahasa Indonesia santai (plain text)."""
+    fallback = _build_personalized_id_fallback(summary)
     api_key = os.getenv("GROQ_API_KEY")
-    models = get_groq_models()
+    models = _prioritize_id_models(get_groq_models() or [])
     if not api_key or not models:
         return fallback
 
     system_prompt = (
         "Kamu adalah Personal Trainer AI di GymMate Indonesia. "
-        "WAJIB menjawab 100% dalam Bahasa Indonesia santai (DILARANG KERAS menjawab dalam bahasa Inggris, "
-        "DILARANG pakai kata formal 'Anda'). "
-        "Pakai sapaan akrab 'bro/lu' seperti coach gym di Indonesia. "
+        "WAJIB menjawab 100% dalam Bahasa Indonesia santai (DILARANG KERAS memakai kalimat bahasa Inggris, "
+        "DILARANG menulis proses berpikir internal, DILARANG pakai kata formal 'Anda'). "
+        "Langsung sapa user dengan 'bro/lu' sebagai orang kedua (bukan membicarakan user sebagai orang ketiga). "
         "Tulis persis 2 sampai 3 kalimat pendek yang utuh dalam 1 paragraf teks biasa "
         "(tanpa markdown, tanpa simbol * atau #, tanpa bullet, tanpa label 'Pujian:' atau 'Saran:'). "
-        "Kalimat pertama beri apresiasi jujur sesuai angka user; kalimat berikutnya beri 1 saran konkret untuk minggu depan. "
+        "Kalimat pertama beri apresiasi jujur sesuai angka user; kalimat berikutnya beri 1-2 saran konkret untuk minggu depan. "
         "Contoh gaya bahasa yang benar: "
-        "\"Mantap bro, minggu ini lu udah mulai catat makan dan minum airnya juga aman di 2L sehari. "
-        "Minggu depan coba tambahin minimal 3 sesi latihan biar pembakaran kalori dan proteinnya makin kerasa.\""
+        "\"Mantap bro, minggu ini lu udah mulai catat makan dengan protein yang lumayan oke. "
+        "Minggu depan coba tambahin minum air minimal 2L sehari dan gas minimal 3 sesi latihan biar progres bulking lu makin kerasa.\""
     )
 
     user_prompt = (
@@ -274,11 +344,11 @@ async def _generate_weekly_ai_feedback(summary: dict) -> str:
         f"- Rata-rata air/hari aktif: {summary['avg_water_ml']} ml\n"
         f"- Total sesi workout: {summary['workout_count']} kali ({summary['total_burned']} kcal terbakar)\n"
         f"- Perubahan berat 7 hari: {summary['start_weight']} -> {summary['end_weight']} kg (selisih: {summary['weight_diff']})\n\n"
-        "Tulis evaluasi PT AI 2-3 kalimat dalam 100% Bahasa Indonesia santai (jangan bahasa Inggris)."
+        "Balas langsung ke user dalam 2-3 kalimat 100% Bahasa Indonesia santai."
     )
 
     client = AsyncGroq(api_key=api_key)
-    for model_name in models[:3]:
+    for model_name in models[:4]:
         try:
             resp = await client.chat.completions.create(
                 model=model_name,
@@ -286,13 +356,13 @@ async def _generate_weekly_ai_feedback(summary: dict) -> str:
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
                 ],
-                temperature=0.5,
-                max_tokens=700,
+                temperature=0.35,
+                max_tokens=450,
             )
-            content = (resp.choices[0].message.content or "").strip()
-            content = content.replace("**", "").replace("*", "").replace("#", "").strip()
-            if content:
+            content = _strip_reasoning_tags(resp.choices[0].message.content or "")
+            if _is_indonesian_text(content):
                 return content
+            logger.warning(f"Weekly AI review model {model_name} ditolak (terdeteksi non-Indonesia): {content[:80]}")
         except Exception as e:
             logger.warning(f"Weekly AI review model {model_name} gagal: {e}")
     return fallback
