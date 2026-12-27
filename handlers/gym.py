@@ -1,3 +1,4 @@
+import html
 import logging
 import re
 from aiogram import Router, F
@@ -9,6 +10,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from database.queries import get_gym_profile, save_gym_profile
 from database.db import get_db
 from services.ai import analisis_gym_noob, analisis_gym_pro, get_groq_models
+from services.pr_tracker import parse_pr_input, log_exercise_pr, get_user_prs
 from utils.helpers import hitung_bmi, kategori_bmi, strip_markdown, md_to_tg_html
 from utils.state import set_gym_wizard, get_gym_wizard, clear_gym_wizard
 from bot_instance import groq_client
@@ -34,6 +36,78 @@ def _split_long_text(text: str, max_len: int = 3800) -> list[str]:
     return chunks
 
 
+def _format_pr_result(res: dict) -> str:
+    ex_safe = html.escape(res["exercise_name"])
+    w = f"{res['weight_kg']:g}"
+    est = f"{res['est_1rm']:g}"
+    vol = f"{res['volume']:,.0f}"
+
+    if res["is_first"]:
+        badge = "🆕 <b>PR PERTAMA TERCATAT!</b>"
+    elif res["is_weight_pr"] and res["is_1rm_pr"]:
+        diff_w = round(res["weight_kg"] - res["prev_max_weight"], 2)
+        badge = f"🏆 <b>NEW PR! REKOR BEBAN (+{diff_w:g} kg) &amp; 1RM!</b> 🔥"
+    elif res["is_weight_pr"]:
+        diff_w = round(res["weight_kg"] - res["prev_max_weight"], 2)
+        badge = f"🏆 <b>NEW WEIGHT PR! (+{diff_w:g} kg dari rekor lama)</b> 🔥"
+    elif res["is_1rm_pr"]:
+        diff_1rm = round(res["est_1rm"] - res["prev_max_1rm"], 1)
+        badge = f"🏆 <b>NEW EST. 1RM PR! (+{diff_1rm:g} kg)</b> 🔥"
+    else:
+        badge = "✅ <b>LATIHAN TERCATAT!</b>"
+
+    prev_line = ""
+    if res["prev_last"]:
+        pl = res["prev_last"]
+        prev_line = f"⏮️ Sesi sebelumnya: <b>{pl['weight_kg']:g} kg</b> ({pl['sets']}x{pl['reps']} | Est. 1RM: {pl['est_1rm']:g} kg)\n"
+
+    return (
+        f"{badge}\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"🏋️ Gerakan: <b>{ex_safe}</b>\n"
+        f"⚖️ Beban: <b>{w} kg</b> × <b>{res['sets']} set × {res['reps']} rep</b>\n"
+        f"📈 Est. 1RM: <b>{est} kg</b> | Volume: <b>{vol} kg</b>\n"
+        f"{prev_line}\n"
+        f"💡 <b>Progressive Overload:</b>\n{res['overload_tip']}"
+    )
+
+
+async def tampil_menu_pr(chat_id, user_id, message_id=None, bot=None):
+    prs = await get_user_prs(user_id, limit=8)
+    teks = (
+        "🏆 <b>PR &amp; PROGRESSIVE OVERLOAD TRACKER</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+    )
+    if not prs:
+        teks += (
+            "Belum ada rekor beban yang dicatat nih bro.\n\n"
+            "Catat beban latihan lu biar bot otomatis deteksi <b>New PR 🏆</b> &amp; kasih target naik beban untuk sesi berikutnya!\n\n"
+            "<i>Shortcut cepat:</i> <code>/pr Bench Press 80kg 4x8</code>"
+        )
+    else:
+        teks += "<b>Rekor Terbaik Lu:</b>\n"
+        for i, item in enumerate(prs, 1):
+            ex_safe = html.escape(str(item["exercise_name"]))
+            w = f"{float(item['weight_kg']):g}"
+            est = f"{float(item['est_1rm']):g}"
+            teks += f"{i}. <b>{ex_safe}</b>: {w}kg ({item['sets']}x{item['reps']}) • 1RM ~{est}kg\n"
+        teks += "\n<i>Shortcut cepat:</i> <code>/pr Squat 100kg 5x5</code>"
+
+    builder = InlineKeyboardBuilder()
+    builder.button(text="➕ Catat Beban / PR", callback_data="gym_pr_input")
+    builder.button(text="📋 Semua Rekor PR", callback_data="gym_pr_list")
+    builder.button(text="🔙 Menu Gym", callback_data="menu_gym_mode")
+    builder.adjust(2, 1)
+
+    try:
+        if message_id:
+            await bot.edit_message_text(teks, chat_id=chat_id, message_id=message_id, parse_mode="HTML", reply_markup=builder.as_markup())
+        else:
+            await bot.send_message(chat_id, teks, parse_mode="HTML", reply_markup=builder.as_markup())
+    except Exception as e:
+        logger.error(f"tampil_menu_pr error: {e}")
+
+
 async def tampil_menu_gym(chat_id, user_id, message_id=None, bot=None):
     profil = await get_gym_profile(user_id)
 
@@ -55,10 +129,11 @@ async def tampil_menu_gym(chat_id, user_id, message_id=None, bot=None):
     builder = InlineKeyboardBuilder()
     builder.button(text="🆕 Mode Baru Gym", callback_data="gym_noob_start")
     builder.button(text="💪 Mode Pro Gym", callback_data="gym_pro_start")
+    builder.button(text="🏆 PR Tracker", callback_data="gym_pr_menu")
     builder.button(text="📊 Profil Saya", callback_data="gym_view_profile")
     builder.button(text="📝 Log Latihan", callback_data="gym_log_info")
     builder.button(text="🔙 Kembali ke MENU UTAMA", callback_data="menu_utama")
-    builder.adjust(2, 2, 1)
+    builder.adjust(2, 2, 1, 1)
 
     try:
         if message_id:
@@ -72,10 +147,115 @@ async def tampil_menu_gym(chat_id, user_id, message_id=None, bot=None):
 async def callback_menu_gym_mode(callback: CallbackQuery, state: FSMContext):
     try:
         await state.clear()
+        await clear_gym_wizard(str(callback.from_user.id))
         await callback.answer()
         await tampil_menu_gym(callback.message.chat.id, str(callback.from_user.id), callback.message.message_id, callback.bot)
     except Exception as e:
         logger.error(f"[menu_gym_mode] error: {e}")
+
+
+@router.message(Command("pr"))
+async def cmd_pr(message: Message):
+    try:
+        user_id = str(message.from_user.id)
+        teks_arg = message.text.replace("/pr", "", 1).strip()
+        if not teks_arg:
+            await tampil_menu_pr(message.chat.id, user_id, bot=message.bot)
+            return
+
+        parsed = parse_pr_input(teks_arg)
+        if not parsed:
+            await message.reply(
+                "❌ Format belum kebaca bro.\n\n"
+                "<b>Contoh format:</b>\n"
+                "• <code>/pr Bench Press 80kg 4x8</code>\n"
+                "• <code>/pr Squat 100 5x5</code>\n"
+                "• <code>/pr Deadlift 120kg x 5</code>",
+                parse_mode="HTML",
+            )
+            return
+
+        res = await log_exercise_pr(
+            user_id, parsed["exercise_name"], parsed["weight_kg"], parsed["reps"], parsed["sets"]
+        )
+        if not res:
+            await message.reply("❌ Gagal menyimpan PR ke database. Coba lagi ya.")
+            return
+
+        builder = InlineKeyboardBuilder()
+        builder.button(text="➕ Catat Gerakan Lain", callback_data="gym_pr_input")
+        builder.button(text="🏆 Lihat PR Tracker", callback_data="gym_pr_menu")
+        builder.adjust(2)
+        await message.reply(_format_pr_result(res), parse_mode="HTML", reply_markup=builder.as_markup())
+    except Exception as e:
+        logger.error(f"[cmd_pr] error: {e}")
+        await message.reply("❌ Ada error di fitur PR Tracker.")
+
+
+@router.callback_query(F.data == "gym_pr_menu")
+async def callback_gym_pr_menu(callback: CallbackQuery):
+    try:
+        await callback.answer()
+        await clear_gym_wizard(str(callback.from_user.id))
+        await tampil_menu_pr(callback.message.chat.id, str(callback.from_user.id), callback.message.message_id, callback.bot)
+    except Exception as e:
+        logger.error(f"[gym_pr_menu] error: {e}")
+
+
+@router.callback_query(F.data == "gym_pr_input")
+async def callback_gym_pr_input(callback: CallbackQuery):
+    try:
+        await set_gym_wizard(str(callback.from_user.id), 'pr_log', 'input_pr')
+        await callback.answer("🏆 Siap catat beban!")
+        teks = (
+            "➕ <b>CATAT BEBAN &amp; PR LATIHAN</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n\n"
+            "Ketik langsung nama gerakan + beban + set/rep:\n\n"
+            "📌 <b>Contoh:</b>\n"
+            "• <code>Bench Press 80kg 4x8</code>\n"
+            "• <code>Squat 100 5x5</code>\n"
+            "• <code>Deadlift 120kg x 5</code>\n"
+            "• <code>Incline DB Press 32.5kg 3x10</code>\n\n"
+            "<i>Ketik /cancel kalau mau batal</i>"
+        )
+        builder = InlineKeyboardBuilder()
+        builder.button(text="❌ Batal", callback_data="gym_pr_menu")
+        try:
+            await callback.message.edit_text(teks, parse_mode="HTML", reply_markup=builder.as_markup())
+        except Exception:
+            await callback.message.answer(teks, parse_mode="HTML", reply_markup=builder.as_markup())
+    except Exception as e:
+        logger.error(f"[gym_pr_input] error: {e}")
+
+
+@router.callback_query(F.data == "gym_pr_list")
+async def callback_gym_pr_list(callback: CallbackQuery):
+    try:
+        await callback.answer()
+        user_id = str(callback.from_user.id)
+        prs = await get_user_prs(user_id, limit=25)
+        if not prs:
+            teks = "🏆 <b>SEMUA REKOR PR LU</b>\n━━━━━━━━━━━━━━━━━━━━\n\nBelum ada data PR yang tercatat."
+        else:
+            teks = "🏆 <b>SEMUA REKOR PR LU</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
+            for i, item in enumerate(prs, 1):
+                ex_safe = html.escape(str(item["exercise_name"]))
+                w = f"{float(item['weight_kg']):g}"
+                est = f"{float(item['est_1rm']):g}"
+                tgl = item["created_at"].strftime("%d/%m") if item.get("created_at") else "-"
+                teks += f"{i}. <b>{ex_safe}</b> — <b>{w} kg</b> ({item['sets']}x{item['reps']}) | 1RM ~{est}kg <i>({tgl})</i>\n"
+
+        builder = InlineKeyboardBuilder()
+        builder.button(text="➕ Catat Beban / PR", callback_data="gym_pr_input")
+        builder.button(text="🔙 PR Tracker", callback_data="gym_pr_menu")
+        builder.adjust(2)
+        try:
+            await callback.message.edit_text(teks, parse_mode="HTML", reply_markup=builder.as_markup())
+        except Exception:
+            await callback.message.answer(teks, parse_mode="HTML", reply_markup=builder.as_markup())
+    except Exception as e:
+        logger.error(f"[gym_pr_list] error: {e}")
+
 
 async def tampil_profil_gym(chat_id, user_id, message_id=None, bot=None):
     profil = await get_gym_profile(user_id)
@@ -188,7 +368,6 @@ async def handler_gym(message: Message):
                 continue
 
         if hasil and hasil.strip():
-            # FIX: wrap md_to_tg_html + parse_mode HTML
             try: await pesan_tunggu.edit_text(md_to_tg_html(hasil), parse_mode="HTML")
             except Exception: await pesan_tunggu.edit_text(strip_markdown(hasil))
         else:
@@ -221,7 +400,36 @@ async def handler_gym(message: Message):
 async def proses_gym_wizard(message: Message, wizard: dict):
     user_id = str(message.from_user.id)
     teks = message.text.strip()
-    mode = (wizard.get('data') or {}).get('mode')
+    mode = (wizard.get('data') or {}).get('mode') or wizard.get('mode')
+
+    if mode == 'pr_log':
+        parsed = parse_pr_input(teks)
+        if not parsed:
+            await message.reply(
+                "❌ Format beban belum kebaca bro.\n\n"
+                "Coba ketik kayak gini:\n"
+                "• <code>Bench Press 80kg 4x8</code>\n"
+                "• <code>Squat 100 5x5</code>\n"
+                "• <code>Deadlift 120kg x 5</code>\n\n"
+                "<i>Atau ketik /cancel untuk batal.</i>",
+                parse_mode="HTML",
+            )
+            return
+
+        await clear_gym_wizard(user_id)
+        res = await log_exercise_pr(
+            user_id, parsed["exercise_name"], parsed["weight_kg"], parsed["reps"], parsed["sets"]
+        )
+        if not res:
+            await message.reply("❌ Gagal menyimpan PR ke database. Coba lagi ya.")
+            return
+
+        builder = InlineKeyboardBuilder()
+        builder.button(text="➕ Catat Gerakan Lain", callback_data="gym_pr_input")
+        builder.button(text="🏆 Lihat PR Tracker", callback_data="gym_pr_menu")
+        builder.adjust(2)
+        await message.reply(_format_pr_result(res), parse_mode="HTML", reply_markup=builder.as_markup())
+        return
 
     if mode == 'pro':
         parts = [p.strip().lower() for p in teks.split('|')]
@@ -318,10 +526,11 @@ async def proses_gym_wizard(message: Message, wizard: dict):
             await message.answer("❌ AI-nya lagi error. Coba lagi nanti ya.")
 
         builder = InlineKeyboardBuilder()
+        builder.button(text="🏆 PR Tracker", callback_data="gym_pr_menu")
         builder.button(text="📝 Log Latihan", callback_data="gym_log_info")
         builder.button(text="📊 Profil Saya", callback_data="gym_view_profile")
         builder.button(text="🔙 Menu Gym", callback_data="menu_gym_mode")
-        builder.adjust(2, 1)
+        builder.adjust(2, 2)
         await message.answer("👇 Selanjutnya lu bisa:", reply_markup=builder.as_markup())
         return
 
@@ -352,17 +561,17 @@ async def callback_gym_noob_start(callback: CallbackQuery):
         hasil = await analisis_gym_noob(profil.get('umur'), profil.get('berat'), profil.get('tinggi'))
 
         if hasil and hasil.strip():
-            # FIX: wrap md_to_tg_html
             try: await callback.message.answer(md_to_tg_html(hasil), parse_mode="HTML")
             except Exception: await callback.message.answer(strip_markdown(hasil))
         else:
             await callback.message.answer("❌ AI error. Coba lagi.")
 
         builder = InlineKeyboardBuilder()
+        builder.button(text="🏆 PR Tracker", callback_data="gym_pr_menu")
         builder.button(text="📝 Log Latihan", callback_data="gym_log_info")
         builder.button(text="📊 Profil Saya", callback_data="gym_view_profile")
         builder.button(text="🔙 Menu Gym", callback_data="menu_gym_mode")
-        builder.adjust(2, 1)
+        builder.adjust(2, 2)
         await callback.message.answer("👇 Selanjutnya lu bisa:", reply_markup=builder.as_markup())
 
     except Exception as e: logger.error(f"[gym_noob] error: {e}")
@@ -405,13 +614,13 @@ async def callback_gym_log_info(callback: CallbackQuery):
     try:
         await callback.answer()
         teks = (
-            "📝 <b>LOG LATIHAN & MAKAN</b>\n"
+            "📝 <b>LOG LATIHAN &amp; MAKAN</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n\n"
             "Kirim laporan lu dengan ketik:\n\n"
             "<code>/gym [laporan]</code>\n\n"
             "<b>Contoh:</b>\n"
             "<code>/gym hari ini latihan dada, bench 60kg 4x10</code>\n\n"
-            "AI bakal evaluasi & kasih saran sesuai profil lu. 🔥"
+            "AI bakal evaluasi &amp; kasih saran sesuai profil lu. 🔥"
         )
         builder = InlineKeyboardBuilder()
         builder.button(text="🔙 Menu Gym", callback_data="menu_gym_mode")
