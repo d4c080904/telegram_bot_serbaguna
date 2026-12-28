@@ -19,6 +19,7 @@ from handlers import voice as voice_router
 from handlers import barcode as barcode_router
 from handlers import premium as premium_router
 from handlers import admin as admin_router
+from handlers import support as support_router
 from handlers import commands as commands_router
 from handlers import router as main_router
 from services.ai import init_models
@@ -87,6 +88,7 @@ async def main():
     dp.include_router(barcode_router.router)
     dp.include_router(premium_router.router)
     dp.include_router(admin_router.router)
+    dp.include_router(support_router.router)
     dp.include_router(main_router.router)
 
     logger.info("✅ Semua Router berhasil didaftarkan.")

@@ -84,7 +84,7 @@ async def _build_referral_menu(user_id: str, bot):
 
     ref_link = f"https://t.me/{bot_username}?start=ref_{user_id}"
     share_text = quote(
-        "Cobain GymMate AI bro! Tinggal foto makanan langsung keluar kalori & protein + ada PT AI pribadi. Daftar lewat link gw:"
+        "Cobain GymMate bro! Tinggal foto makanan langsung keluar kalori & protein + ada PT AI pribadi. Daftar lewat link gw:"
     )
     share_url = f"https://t.me/share/url?url={quote(ref_link)}&text={share_text}"
 
@@ -192,6 +192,8 @@ async def kirim_sambutan(message: Message, state: FSMContext, command: CommandOb
         await set_chat_mode(user_id, False)
         await clear_gym_wizard(user_id)
         await delete_wizard_state(user_id, "custom_reminder")
+        await delete_wizard_state(user_id, "support_message")
+        await delete_wizard_state(user_id, "support_reply")
 
         # Tangkap deep-link referral (?start=ref_<USER_ID>)
         args = (command.args or "").strip() if command else ""
@@ -326,9 +328,11 @@ async def cmd_help(message: Message):
         )
 
         builder = InlineKeyboardBuilder()
+        builder.button(text="📩 Hubungi Admin", callback_data="menu_support")
         if not is_vip:
             builder.button(text="💎 Coba Trial / Beli VIP", callback_data="menu_premium")
         builder.button(text="🔙 Kembali ke Menu Utama", callback_data="menu_utama")
+        builder.adjust(1)
 
         await message.answer(teks, parse_mode="HTML", reply_markup=builder.as_markup())
     except Exception as e:
@@ -583,6 +587,8 @@ async def callback_menu_utama(callback: CallbackQuery, state: FSMContext):
         await set_chat_mode(user_id, False)
         await clear_gym_wizard(user_id)
         await delete_wizard_state(user_id, "custom_reminder")
+        await delete_wizard_state(user_id, "support_message")
+        await delete_wizard_state(user_id, "support_reply")
 
         user = await get_user_profile(user_id)
         nama = user['nama'] if user else "Bro"
@@ -665,6 +671,8 @@ async def cmd_cancel(message: Message, state: FSMContext):
         await state.clear()
         await clear_gym_wizard(user_id)
         await delete_wizard_state(user_id, "custom_reminder")
+        await delete_wizard_state(user_id, "support_message")
+        await delete_wizard_state(user_id, "support_reply")
         await message.answer("✅ Aksi berhasil dibatalkan.\nKetik /start atau klik tombol di bawah untuk kembali ke menu utama.", reply_markup=tombol_kembali())
     except Exception as e:
         logger.error(f"[cmd_cancel] error: {e}")
@@ -711,8 +719,10 @@ async def callback_menu_help(callback: CallbackQuery):
             "<code>/start</code> — Buka menu utama\n<code>/gym</code> — Langsung ke menu program gym\n<code>/pr</code> — Catat beban & cek rekor PR\n<code>/referral</code> — Cek link & poin referral lu\n<code>/stats</code> — Lihat statistik lu\n<code>/myprogress</code> — Progres sepanjang masa\n<code>/reminder</code> — Pengingat harian & zona waktu (WIB/WITA/WIT)\n<code>/cancel</code> — Batalin input yang lagi jalan"
         )
         builder = InlineKeyboardBuilder()
+        builder.button(text="📩 Hubungi Admin", callback_data="menu_support")
         if not is_vip: builder.button(text="💎 Coba Trial / Beli VIP", callback_data="menu_premium")
         builder.button(text="🔙 Kembali ke Menu Utama", callback_data="menu_utama")
+        builder.adjust(1)
         try: await callback.message.edit_text(teks, parse_mode="HTML", reply_markup=builder.as_markup())
         except Exception: await callback.message.answer(teks, parse_mode="HTML", reply_markup=builder.as_markup())
     except Exception as e: logger.error(f"[menu_help] error: {e}")

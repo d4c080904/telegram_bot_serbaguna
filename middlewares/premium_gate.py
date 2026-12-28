@@ -1,6 +1,6 @@
 from aiogram import BaseMiddleware
 from aiogram.types import Message, CallbackQuery
-from database.queries import cek_status_vip, update_last_active
+from database.queries import cek_status_vip, update_last_active, get_wizard_state
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from config import ADMIN_ID
 from database.db import get_db
@@ -28,10 +28,16 @@ class PremiumGateMiddleware(BaseMiddleware):
         if isinstance(event, Message):
             if event.text and event.text.startswith(('/start', '/help')):
                 is_exempt = True
+            else:
+                # Izinkan user non-VIP mengirim teks/foto saat sedang dalam mode Hubungi Admin
+                support_state = await get_wizard_state(user_id, "support_message")
+                if support_state:
+                    is_exempt = True
         elif isinstance(event, CallbackQuery):
-            # Exempt: bantuan, SEMUA callback pembayaran & trial
+            # Exempt: bantuan, hubungi admin, SEMUA callback pembayaran & trial
             exempt_callbacks = {
                 'menu_help',                         # bantuan
+                'menu_support', 'cancel_support',    # hubungi admin 2-arah
                 'pkg_trial', 'pkg_vip14', 'pkg_vip30',  # pilih paket baru
                 'pay_vip14', 'pay_vip30',            # bayar VIP (handler premium.py)
                 'check_status_',                     # cek status (prefix)

@@ -24,6 +24,20 @@ async def respon_pesan(message: Message):
         if teks_asli.startswith('/'):
             return
 
+        # 1B. CEK ADMIN BALAS SUPPORT
+        support_reply = await get_wizard_state(user_id, "support_reply")
+        if support_reply:
+            from handlers.support import proses_balasan_admin
+            await proses_balasan_admin(message, support_reply)
+            return
+
+        # 1C. CEK USER KIRIM PESAN SUPPORT KE ADMIN
+        support_msg = await get_wizard_state(user_id, "support_message")
+        if support_msg:
+            from handlers.support import proses_pesan_support
+            await proses_pesan_support(message)
+            return
+
         # 2. CEK ONBOARDING
         onboarding = await get_onboarding_wizard(user_id)
         if onboarding:
@@ -173,6 +187,17 @@ async def respon_pesan(message: Message):
 @router.message(F.photo)
 async def handle_photo(message: Message):
     user_id = str(message.from_user.id)
+
+    support_reply = await get_wizard_state(user_id, "support_reply")
+    if support_reply:
+        from handlers.support import proses_balasan_admin
+        await proses_balasan_admin(message, support_reply)
+        return
+
+    if await get_wizard_state(user_id, "support_message"):
+        from handlers.support import proses_pesan_support
+        await proses_pesan_support(message)
+        return
 
     if await get_wizard_state(user_id, "waiting_food_photo"):
         await proses_foto_makanan(message)
