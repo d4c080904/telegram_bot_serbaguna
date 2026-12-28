@@ -234,6 +234,57 @@ async def reset_user_trial(user_id: str) -> bool:
         return False
 
 
+async def add_trial_for_tester(user_id: str, days: int | None = None) -> datetime | None:
+    """Khusus ID Tester: aktifkan trial selama `days` hari (default sesuai setting trial_days)."""
+    try:
+        clean_uid = str(user_id).strip()
+        if not await is_user_tester(clean_uid):
+            return None
+        durasi = int(days) if days is not None else await get_trial_days()
+        new_until = datetime.now() + timedelta(days=durasi)
+        async with await get_db() as conn:
+            await conn.execute("DELETE FROM trial_claims WHERE user_id = $1", clean_uid)
+            await conn.execute(
+                """
+                UPDATE users
+                SET premium_until = $2,
+                    package_type = 'trial',
+                    is_banned = FALSE,
+                    banned_reason = NULL
+                WHERE user_id = $1
+                """,
+                clean_uid,
+                new_until,
+            )
+        return new_until
+    except Exception as e:
+        logger.error(f"[add_trial_for_tester] error uid={user_id}: {e}")
+        return None
+
+
+async def remove_trial_for_tester(user_id: str) -> bool:
+    """Khusus ID Tester: cabut trial & bersihkan klaim agar balik ke status Non-VIP."""
+    try:
+        clean_uid = str(user_id).strip()
+        if not await is_user_tester(clean_uid):
+            return False
+        async with await get_db() as conn:
+            await conn.execute("DELETE FROM trial_claims WHERE user_id = $1", clean_uid)
+            await conn.execute(
+                """
+                UPDATE users
+                SET premium_until = NULL,
+                    package_type = NULL
+                WHERE user_id = $1
+                """,
+                clean_uid,
+            )
+        return True
+    except Exception as e:
+        logger.error(f"[remove_trial_for_tester] error uid={user_id}: {e}")
+        return False
+
+
 async def grant_user_days(user_id: str, days: int, package_type: str = "vip30") -> datetime | None:
     """Tambah masa aktif user (akumulatif jika masih aktif)."""
     try:

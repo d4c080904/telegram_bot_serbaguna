@@ -14,11 +14,14 @@ from services.settings import (
     FEATURE_LABELS,
     get_all_settings,
     set_setting,
+    get_trial_days,
     count_testers,
     list_users_for_admin,
     get_user_detail_admin,
     set_user_tester,
     reset_user_trial,
+    add_trial_for_tester,
+    remove_trial_for_tester,
     grant_user_days,
 )
 from bot_instance import bot
@@ -170,8 +173,7 @@ async def _render_trial_menu(message: Message):
         f"Status Trial: <b>{'🟢 AKTIF' if enabled else '🔴 NONAKTIF'}</b>\n"
         f"Durasi Setting: <b>{days} Hari</b>\n\n"
         "<i>Catatan: Saat Trial OFF, user biasa tidak bisa klaim Trial, "
-        "tapi <b>Admin & Tester</b> tetap bisa mengetes.</i>\n\n"
-        "Untuk mereset trial milik tester tertentu, buka menu <b>🧪 Kelola Tester</b>."
+        "tapi <b>Admin & Tester</b> tetap bisa mengetes.</i>"
     )
 
     builder = InlineKeyboardBuilder()
@@ -182,7 +184,7 @@ async def _render_trial_menu(message: Message):
     for d in ("1", "3", "7"):
         mark = "✅ " if days == d else ""
         builder.button(text=f"{mark}{d} Hari", callback_data=f"admin_set_trial_days_{d}")
-    builder.button(text="🧪 Kelola Tester / Reset Trial", callback_data="admin_testers_all_0")
+    builder.button(text="🧪 Add / Remove Trial Tester", callback_data="admin_tester_trial_0")
     builder.button(text="🔙 Kembali ke Admin", callback_data="admin_dash")
     builder.adjust(1, 3, 1, 1)
 
@@ -221,6 +223,128 @@ async def callback_admin_set_trial_days(callback: CallbackQuery):
     await set_setting("trial_days", days)
     await callback.answer(f"Durasi trial diatur ke {days} hari!")
     await _render_trial_menu(callback.message)
+
+
+# ==========================================
+# --- MENU ADD / REMOVE TRIAL KHUSUS TESTER ---
+# ==========================================
+
+async def _render_tester_trial_menu(message: Message, offset: int = 0):
+    users, total = await list_users_for_admin(mode="testers", offset=offset, limit=5)
+    trial_days = await get_trial_days()
+
+    lines = [
+        "🧪 <b>ADD / REMOVE TRIAL KHUSUS TESTER</b>",
+        f"Durasi Trial saat ini: <b>{trial_days} Hari</b> | Total Tester: <b>{total}</b>",
+        "━━━━━━━━━━━━━━━━━━━━",
+        "",
+    ]
+
+    builder = InlineKeyboardBuilder()
+    sizes = []
+
+    if not users:
+        lines.append(
+            "<i>Belum ada ID Tester. Pilih dulu user di menu <b>🧪 Kelola Tester → 👥 Semua User</b>.</i>"
+        )
+    else:
+        for u in users:
+            uid = u["user_id"]
+            ident = _format_user_identity(u)
+            is_active = bool(u.get("premium_until") and u["premium_until"] > datetime.now())
+            pkg = u.get("package_type") or "-"
+            until_str = u["premium_until"].strftime("%d-%m %H:%M") if u.get("premium_until") else "-"
+            status_str = f"🟢 Aktif ({pkg} s/d {until_str})" if is_active else "⚪ Non-VIP / Expired"
+            lines.append(f"{ident}\n🆔 <code>{uid}</code> | {status_str}\n")
+
+            short_name = str(u.get("full_name") or u.get("nama") or uid)[:16]
+            builder.button(text=f"➕ Trial ({short_name})", callback_data=f"admin_tt_add_{uid}_{offset}")
+            builder.button(text=f"🗑️ Hapus Trial", callback_data=f"admin_tt_rem_{uid}_{offset}")
+            sizes.append(2)
+
+    if sizes:
+        builder.adjust(*sizes)
+
+    nav_row = []
+    if offset > 0:
+        nav_row.append(InlineKeyboardButton(text="⬅️ Prev", callback_data=f"admin_tester_trial_{offset-5}"))
+    if offset + 5 < total:
+        nav_row.append(InlineKeyboardButton(text="Next ➡️", callback_data=f"admin_tester_trial_{offset+5}"))
+    if nav_row:
+        builder.row(*nav_row)
+
+    builder.row(InlineKeyboardButton(text="🎁 Kembali ke Kontrol Trial", callback_data="admin_trial_menu"))
+    builder.row(InlineKeyboardButton(text="🔙 Kembali ke Admin", callback_data="admin_dash"))
+
+    try:
+        await message.edit_text("\n".join(lines), parse_mode="HTML", reply_markup=builder.as_markup())
+    except Exception:
+        await message.answer("\n".join(lines), parse_mode="HTML", reply_markup=builder.as_markup())
+
+
+@router.callback_query(F.data.startswith("admin_tester_trial_"))
+async def callback_admin_tester_trial(callback: CallbackQuery):
+    if not cek_admin(callback.from_user.id):
+        return await callback.answer("Anda bukan Admin!", show_alert=True)
+    await callback.answer()
+    raw_offset = callback.data.replace("admin_tester_trial_", "", 1).strip()
+    offset = int(raw_offset) if raw_offset.isdigit() else 0
+    await _render_tester_trial_menu(callback.message, offset=offset)
+
+
+@router.callback_query(F.data.startswith("admin_tt_add_"))
+async def callback_admin_tt_add(callback: CallbackQuery):
+    if not cek_admin(callback.from_user.id):
+        return await callback.answer("Anda bukan Admin!", show_alert=True)
+    parts = callback.data.split("_")
+    target_uid = parts[3]
+    offset_raw = parts[4] if len(parts) > 4 else "0"
+    from_detail = (offset_raw == "detail")
+
+    trial_days = await get_trial_days()
+    new_until = await add_trial_for_tester(target_uid, days=trial_days)
+    if new_until:
+        try:
+            await bot.send_message(
+                int(target_uid),
+                f"🧪 <b>Trial Tester Diaktifkan ({trial_days} Hari)!</b>\n"
+                f"Aktif sampai: <code>{new_until.strftime('%d-%m-%Y %H:%M')}</code>\n\n"
+                "Ketik /start untuk langsung testing GymMate.",
+                parse_mode="HTML",
+            )
+        except Exception:
+            pass
+        await callback.answer(f"✅ Trial {trial_days} hari ditambahkan ke tester!", show_alert=True)
+    else:
+        await callback.answer("❌ Gagal — pastikan user berstatus Tester.", show_alert=True)
+
+    if from_detail:
+        await _render_user_detail(callback.message, target_uid)
+    else:
+        offset = int(offset_raw) if offset_raw.isdigit() else 0
+        await _render_tester_trial_menu(callback.message, offset=offset)
+
+
+@router.callback_query(F.data.startswith("admin_tt_rem_"))
+async def callback_admin_tt_rem(callback: CallbackQuery):
+    if not cek_admin(callback.from_user.id):
+        return await callback.answer("Anda bukan Admin!", show_alert=True)
+    parts = callback.data.split("_")
+    target_uid = parts[3]
+    offset_raw = parts[4] if len(parts) > 4 else "0"
+    from_detail = (offset_raw == "detail")
+
+    ok = await remove_trial_for_tester(target_uid)
+    if ok:
+        await callback.answer("🗑️ Trial tester dihapus! Status balik ke Non-VIP.", show_alert=True)
+    else:
+        await callback.answer("❌ Gagal — pastikan user berstatus Tester.", show_alert=True)
+
+    if from_detail:
+        await _render_user_detail(callback.message, target_uid)
+    else:
+        offset = int(offset_raw) if offset_raw.isdigit() else 0
+        await _render_tester_trial_menu(callback.message, offset=offset)
 
 
 # ==========================================
@@ -316,7 +440,6 @@ async def callback_admin_testers(callback: CallbackQuery):
     ]
 
     builder = InlineKeyboardBuilder()
-    # Tab switcher
     if mode == "testers":
         builder.button(text="✅ Tester", callback_data="admin_testers_testers_0")
         builder.button(text="👥 Semua User", callback_data="admin_testers_all_0")
@@ -339,7 +462,6 @@ async def callback_admin_testers(callback: CallbackQuery):
             lines.append(f"{ident}\n🆔 <code>{uid}</code> | {status_str}\n")
             builder.button(text=_short_label(u), callback_data=f"admin_user_{uid}")
 
-    # Atur grid: tab 2 kolom, daftar user 1 kolom
     sizes = [2] + [1] * len(users)
     builder.adjust(*sizes)
 
@@ -351,6 +473,7 @@ async def callback_admin_testers(callback: CallbackQuery):
     if nav_row:
         builder.row(*nav_row)
 
+    builder.row(InlineKeyboardButton(text="🎁 Add / Remove Trial Tester", callback_data="admin_tester_trial_0"))
     builder.row(InlineKeyboardButton(text="🔙 Kembali ke Admin", callback_data="admin_dash"))
 
     try:
@@ -378,6 +501,7 @@ async def _render_user_detail(message: Message, target_uid: str):
     is_active = bool(u.get("premium_until") and u["premium_until"] > datetime.now())
     until_str = u["premium_until"].strftime("%d-%m-%Y %H:%M") if u.get("premium_until") else "-"
     trial_str = "Sudah pernah klaim" if u.get("has_claimed_trial") else "Belum pernah klaim"
+    trial_days = await get_trial_days()
 
     teks = (
         "👤 <b>DETAIL USER & KONTROL TESTER</b>\n"
@@ -394,22 +518,37 @@ async def _render_user_detail(message: Message, target_uid: str):
     )
 
     builder = InlineKeyboardBuilder()
+    sizes = []
+
     if is_tester:
         builder.button(text="❌ Hapus Status Tester", callback_data=f"admin_settester_{target_uid}_0")
+        sizes.append(1)
+        builder.button(text=f"➕ Kasih Trial ({trial_days} Hr)", callback_data=f"admin_tt_add_{target_uid}_detail")
+        builder.button(text="🗑️ Hapus Trial", callback_data=f"admin_tt_rem_{target_uid}_detail")
+        sizes.append(2)
     else:
         builder.button(text="🧪 Jadikan Tester", callback_data=f"admin_settester_{target_uid}_1")
+        sizes.append(1)
 
     builder.button(text="🔄 Reset Trial User Ini", callback_data=f"admin_resettrial_{target_uid}")
+    sizes.append(1)
+
     builder.button(text="➕1 Hari", callback_data=f"admin_grant_{target_uid}_1")
     builder.button(text="➕7 Hari", callback_data=f"admin_grant_{target_uid}_7")
     builder.button(text="➕30 Hari", callback_data=f"admin_grant_{target_uid}_30")
+    sizes.append(3)
+
     builder.button(text="↩️ Balas / Kirim Pesan", callback_data=f"reply_support_{target_uid}")
     if u.get("is_banned"):
         builder.button(text="✅ Unban User", callback_data=f"admin_unban_{target_uid}")
     else:
         builder.button(text="🚫 Kick / Ban User", callback_data=f"admin_kick_{target_uid}")
+    sizes.append(2)
+
     builder.button(text="🔙 Daftar Tester/User", callback_data="admin_testers_all_0")
-    builder.adjust(1, 1, 3, 2, 1)
+    sizes.append(1)
+
+    builder.adjust(*sizes)
 
     try:
         await message.edit_text(teks, parse_mode="HTML", reply_markup=builder.as_markup())
