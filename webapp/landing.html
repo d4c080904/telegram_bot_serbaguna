@@ -6,172 +6,703 @@
     <title>GymMate AI — Asisten Nutrisi & Personal Trainer Telegram</title>
     <style>
         :root {
-            --bg: #0b0f19;
-            --card: #111827;
-            --border: rgba(255, 255, 255, 0.08);
+            --bg: #070b14;
+            --bg-elev: #0f172a;
+            --card: rgba(17, 24, 39, 0.78);
+            --card-hover: rgba(24, 34, 56, 0.92);
+            --border: rgba(148, 163, 184, 0.14);
+            --border-bright: rgba(59, 130, 246, 0.45);
             --text: #f8fafc;
             --muted: #94a3b8;
             --blue: #3b82f6;
+            --blue-glow: rgba(59, 130, 246, 0.25);
             --green: #10b981;
             --gold: #f59e0b;
+            --gold-glow: rgba(245, 158, 11, 0.22);
         }
+
         * { box-sizing: border-box; margin: 0; padding: 0; }
+        html { scroll-behavior: smooth; }
+
         body {
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
             background: var(--bg);
             color: var(--text);
-            line-height: 1.6;
+            font-size: 16px;
+            line-height: 1.65;
+            overflow-x: hidden;
+            background-image:
+                radial-gradient(900px 500px at 15% -5%, rgba(59, 130, 246, 0.18), transparent 60%),
+                radial-gradient(700px 450px at 88% 8%, rgba(245, 158, 11, 0.12), transparent 60%);
         }
-        .wrap { max-width: 960px; margin: 0 auto; padding: 24px 18px 64px; }
-        header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            padding: 12px 0 28px;
+
+        /* Sticky Glass Navbar */
+        .nav-wrap {
+            position: sticky;
+            top: 0;
+            z-index: 50;
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            background: rgba(7, 11, 20, 0.78);
             border-bottom: 1px solid var(--border);
-            margin-bottom: 36px;
         }
-        .brand { font-weight: 800; font-size: 20px; letter-spacing: -0.3px; }
-        .brand span { color: var(--blue); }
+        nav {
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 14px 24px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+        }
+        .brand {
+            font-weight: 800;
+            font-size: 22px;
+            letter-spacing: -0.4px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            color: var(--text);
+            text-decoration: none;
+        }
+        .brand-dot {
+            width: 11px;
+            height: 11px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, var(--blue), var(--green));
+            box-shadow: 0 0 12px var(--blue);
+        }
+        .brand span { color: #60a5fa; }
+        .nav-links {
+            display: flex;
+            align-items: center;
+            gap: 26px;
+        }
+        .nav-links a {
+            color: var(--muted);
+            text-decoration: none;
+            font-size: 15px;
+            font-weight: 500;
+            transition: color 0.2s;
+        }
+        .nav-links a:hover { color: var(--text); }
+
+        /* Buttons */
         .btn {
-            display: inline-block;
-            background: var(--blue);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            background: linear-gradient(135deg, #2563eb, #3b82f6);
             color: #fff;
             text-decoration: none;
-            font-weight: 600;
-            padding: 10px 18px;
-            border-radius: 10px;
-            font-size: 14px;
+            font-weight: 700;
+            padding: 12px 22px;
+            border-radius: 12px;
+            font-size: 15px;
+            border: none;
+            cursor: pointer;
+            transition: transform 0.18s ease, box-shadow 0.2s ease, filter 0.2s ease;
+            box-shadow: 0 6px 20px rgba(37, 99, 235, 0.3);
         }
-        .btn-gold { background: var(--gold); color: #0b0f19; }
-        .hero { text-align: center; padding: 12px 0 40px; }
-        .badge {
-            display: inline-block;
+        .btn:hover { transform: translateY(-2px); filter: brightness(1.08); }
+        .btn-gold {
+            background: linear-gradient(135deg, #f59e0b, #fbbf24);
+            color: #0b0f19;
+            box-shadow: 0 8px 24px rgba(245, 158, 11, 0.28);
+        }
+        .btn-ghost {
+            background: rgba(255, 255, 255, 0.05);
+            color: var(--text);
+            border: 1px solid var(--border);
+            box-shadow: none;
+        }
+        .btn-ghost:hover { border-color: rgba(255, 255, 255, 0.25); background: rgba(255, 255, 255, 0.08); }
+        .btn-lg { padding: 15px 28px; font-size: 16px; border-radius: 14px; }
+
+        /* Main Container */
+        .container { max-width: 1200px; margin: 0 auto; padding: 0 24px; }
+        section { padding: 68px 0; }
+
+        /* Hero 2-Column */
+        .hero {
+            padding: 64px 0 56px;
+            display: grid;
+            grid-template-columns: 1.12fr 0.88fr;
+            gap: 44px;
+            align-items: center;
+        }
+        .pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
             background: rgba(59, 130, 246, 0.14);
-            color: #60a5fa;
-            border: 1px solid rgba(59, 130, 246, 0.3);
-            padding: 4px 12px;
+            color: #93c5fd;
+            border: 1px solid rgba(59, 130, 246, 0.32);
+            padding: 6px 14px;
             border-radius: 999px;
-            font-size: 12px;
+            font-size: 13px;
             font-weight: 600;
+            margin-bottom: 18px;
+        }
+        .pill-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: var(--green);
+            box-shadow: 0 0 10px var(--green);
+        }
+        h1 {
+            font-size: clamp(34px, 4.4vw, 54px);
+            line-height: 1.14;
+            letter-spacing: -1px;
+            margin-bottom: 18px;
+            font-weight: 800;
+        }
+        .grad-text {
+            background: linear-gradient(90deg, #60a5fa, #34d399, #fbbf24);
+            -webkit-background-clip: text;
+            background-clip: text;
+            color: transparent;
+        }
+        .hero-desc {
+            color: #cbd5e1;
+            font-size: 18px;
+            margin-bottom: 28px;
+            max-width: 560px;
+        }
+        .hero-actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 14px;
+            margin-bottom: 30px;
+        }
+        .hero-stats {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 16px;
+            padding-top: 24px;
+            border-top: 1px solid var(--border);
+        }
+        .stat-box strong {
+            display: block;
+            font-size: 22px;
+            color: var(--text);
+        }
+        .stat-box span {
+            font-size: 13px;
+            color: var(--muted);
+        }
+
+        /* Interactive Telegram Phone Preview */
+        .phone-card {
+            background: linear-gradient(180deg, rgba(15, 23, 42, 0.95), rgba(10, 15, 28, 0.98));
+            border: 1px solid rgba(96, 165, 250, 0.25);
+            border-radius: 24px;
+            padding: 20px;
+            box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), 0 0 40px rgba(59, 130, 246, 0.12);
+        }
+        .phone-top {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding-bottom: 14px;
+            border-bottom: 1px solid var(--border);
             margin-bottom: 14px;
         }
-        h1 { font-size: clamp(28px, 5vw, 42px); line-height: 1.2; margin-bottom: 14px; }
-        .hero p { color: var(--muted); max-width: 640px; margin: 0 auto 24px; font-size: 16px; }
-        h2 { font-size: 22px; margin: 40px 0 16px; }
-        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; }
+        .bot-id { display: flex; align-items: center; gap: 10px; }
+        .bot-avatar {
+            width: 38px;
+            height: 38px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, #2563eb, #10b981);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 800;
+            font-size: 16px;
+        }
+        .bot-name strong { display: block; font-size: 15px; line-height: 1.2; }
+        .bot-name small { color: #34d399; font-size: 12px; }
+        .demo-tabs {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 8px;
+            margin-bottom: 14px;
+        }
+        .demo-tab {
+            background: rgba(255, 255, 255, 0.04);
+            border: 1px solid var(--border);
+            color: var(--muted);
+            padding: 9px 8px;
+            border-radius: 10px;
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .demo-tab:hover { color: var(--text); border-color: rgba(255, 255, 255, 0.2); }
+        .demo-tab.active {
+            background: rgba(59, 130, 246, 0.18);
+            border-color: rgba(96, 165, 250, 0.55);
+            color: #fff;
+        }
+        .chat-area {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            min-height: 265px;
+        }
+        .bubble {
+            padding: 13px 15px;
+            border-radius: 16px;
+            font-size: 14px;
+            line-height: 1.55;
+            animation: fadeUp 0.25s ease;
+        }
+        .bubble.user {
+            align-self: flex-end;
+            background: linear-gradient(135deg, #1d4ed8, #2563eb);
+            color: #fff;
+            border-bottom-right-radius: 4px;
+            max-width: 85%;
+        }
+        .bubble.bot {
+            align-self: flex-start;
+            background: rgba(30, 41, 59, 0.9);
+            border: 1px solid var(--border);
+            color: #e2e8f0;
+            border-bottom-left-radius: 4px;
+            width: 100%;
+        }
+        .bubble.bot b { color: #fff; }
+        .macro-grid {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 8px;
+            margin-top: 10px;
+        }
+        .macro-pill {
+            background: rgba(15, 23, 42, 0.85);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 7px 6px;
+            text-align: center;
+        }
+        .macro-pill strong { display: block; font-size: 14px; color: #60a5fa; }
+        .macro-pill span { font-size: 11px; color: var(--muted); }
+
+        /* Section Titles */
+        .sec-head { text-align: center; max-width: 720px; margin: 0 auto 40px; }
+        .sec-head h2 { font-size: clamp(26px, 3.2vw, 38px); letter-spacing: -0.6px; margin-bottom: 10px; }
+        .sec-head p { color: var(--muted); font-size: 17px; }
+
+        /* Feature Grid */
+        .grid-3 {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 20px;
+        }
         .card {
             background: var(--card);
             border: 1px solid var(--border);
+            border-radius: 18px;
+            padding: 26px;
+            transition: transform 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+        }
+        .card:hover {
+            transform: translateY(-4px);
+            border-color: var(--border-bright);
+            background: var(--card-hover);
+        }
+        .icon-box {
+            width: 48px;
+            height: 48px;
+            border-radius: 13px;
+            background: rgba(59, 130, 246, 0.14);
+            border: 1px solid rgba(59, 130, 246, 0.28);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 23px;
+            margin-bottom: 16px;
+        }
+        .card h3 { font-size: 19px; margin-bottom: 8px; }
+        .card p { color: var(--muted); font-size: 15px; }
+
+        /* How it Works */
+        .steps {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 20px;
+        }
+        .step-num {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 36px;
+            height: 36px;
+            border-radius: 10px;
+            background: linear-gradient(135deg, #2563eb, #3b82f6);
+            font-weight: 800;
+            font-size: 16px;
+            margin-bottom: 14px;
+        }
+
+        /* Pricing + Referral Simulator */
+        .ref-sim {
+            background: rgba(245, 158, 11, 0.08);
+            border: 1px solid rgba(245, 158, 11, 0.3);
+            border-radius: 16px;
+            padding: 18px 22px;
+            margin: 0 auto 28px;
+            max-width: 760px;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 14px;
+        }
+        .ref-sim-text strong { display: block; font-size: 16px; color: #fbbf24; }
+        .ref-sim-text span { font-size: 14px; color: #cbd5e1; }
+        .ref-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+        .ref-btn {
+            background: rgba(15, 23, 42, 0.85);
+            border: 1px solid var(--border);
+            color: #cbd5e1;
+            padding: 8px 14px;
+            border-radius: 10px;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .ref-btn.active {
+            background: var(--gold);
+            color: #0b0f19;
+            border-color: var(--gold);
+        }
+
+        .price-card {
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            position: relative;
+        }
+        .price-card.featured {
+            border-color: rgba(245, 158, 11, 0.55);
+            background: linear-gradient(180deg, rgba(245, 158, 11, 0.1), rgba(17, 24, 39, 0.9));
+            box-shadow: 0 18px 40px rgba(245, 158, 11, 0.12);
+        }
+        .tag-pop {
+            position: absolute;
+            top: -13px;
+            right: 22px;
+            background: linear-gradient(135deg, #f59e0b, #fbbf24);
+            color: #0b0f19;
+            font-size: 12px;
+            font-weight: 800;
+            padding: 4px 12px;
+            border-radius: 999px;
+        }
+        .price-row { margin: 14px 0 8px; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+        .price { font-size: 36px; font-weight: 800; letter-spacing: -0.8px; }
+        .price-strike { font-size: 18px; color: var(--muted); text-decoration: line-through; display: none; }
+        .price-sub { font-size: 14px; color: var(--muted); }
+        .discount-note { font-size: 13px; color: #34d399; font-weight: 600; min-height: 20px; }
+        .feat-list { list-style: none; margin: 18px 0 24px; }
+        .feat-list li {
+            font-size: 15px;
+            color: #e2e8f0;
+            margin-bottom: 10px;
+            display: flex;
+            gap: 10px;
+            align-items: flex-start;
+        }
+        .feat-list li span { color: var(--green); font-weight: 800; }
+
+        /* FAQ Accordion */
+        .faq-list { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+        .faq-item {
+            background: var(--card);
+            border: 1px solid var(--border);
             border-radius: 14px;
-            padding: 20px;
+            overflow: hidden;
         }
-        .card h3 { font-size: 16px; margin-bottom: 6px; }
-        .card p { color: var(--muted); font-size: 14px; }
-        .price-card { display: flex; flex-direction: column; justify-content: space-between; }
-        .price-card.featured { border-color: rgba(245, 158, 11, 0.5); background: rgba(245, 158, 11, 0.06); }
-        .price { font-size: 28px; font-weight: 800; margin: 10px 0; }
-        .price small { font-size: 13px; color: var(--muted); font-weight: 500; }
-        ul { list-style: none; margin: 12px 0 18px; }
-        ul li { font-size: 14px; color: #cbd5e1; margin-bottom: 6px; }
-        .legal { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin-top: 12px; }
-        footer {
-            margin-top: 48px;
-            padding-top: 24px;
-            border-top: 1px solid var(--border);
+        .faq-q {
+            width: 100%;
+            background: none;
+            border: none;
+            color: var(--text);
+            padding: 18px 22px;
+            font-size: 16px;
+            font-weight: 700;
+            text-align: left;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            cursor: pointer;
+            gap: 12px;
+        }
+        .faq-q .arrow { color: #60a5fa; font-size: 18px; transition: transform 0.2s; }
+        .faq-item.open .faq-q .arrow { transform: rotate(45deg); }
+        .faq-a {
+            max-height: 0;
+            overflow: hidden;
+            transition: max-height 0.25s ease;
             color: var(--muted);
-            font-size: 13px;
-            text-align: center;
+            font-size: 15px;
         }
-        footer a { color: #60a5fa; text-decoration: none; }
+        .faq-a-inner { padding: 0 22px 18px; }
+        .faq-item.open .faq-a { max-height: 280px; }
+
+        /* Footer */
+        footer {
+            border-top: 1px solid var(--border);
+            padding: 36px 24px 48px;
+            text-align: center;
+            color: var(--muted);
+            font-size: 14px;
+        }
+        footer a { color: #60a5fa; text-decoration: none; font-weight: 600; }
+
+        @keyframes fadeUp {
+            from { opacity: 0; transform: translateY(6px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        /* Responsive Mobile & Tablet */
+        @media (max-width: 960px) {
+            .hero { grid-template-columns: 1fr; gap: 32px; padding: 38px 0 32px; }
+            .grid-3, .steps { grid-template-columns: 1fr; }
+            .nav-links { display: none; }
+        }
+        @media (max-width: 600px) {
+            nav { padding: 12px 16px; }
+            .container { padding: 0 16px; }
+            section { padding: 46px 0; }
+            .brand { font-size: 19px; }
+            .btn { padding: 11px 16px; font-size: 14px; }
+            .btn-lg { width: 100%; padding: 14px 20px; font-size: 16px; }
+            .hero-desc { font-size: 16px; }
+            .hero-stats { gap: 10px; }
+            .stat-box strong { font-size: 18px; }
+            .phone-card { padding: 16px; border-radius: 20px; }
+            .macro-grid { grid-template-columns: repeat(2, 1fr); }
+            .price { font-size: 32px; }
+            .ref-sim { padding: 16px; }
+            .ref-btn { flex: 1; text-align: center; padding: 9px 10px; }
+        }
     </style>
 </head>
 <body>
-    <div class="wrap">
-        <header>
-            <div class="brand">GymMate <span>AI</span></div>
-            <a class="btn" href="https://t.me/GymmateV2_bot" target="_blank" rel="noopener">Buka Bot Telegram</a>
-        </header>
-
-        <section class="hero">
-            <div class="badge">Layanan Digital • Telegram Bot &amp; Mini App</div>
-            <h1>Track Kalori, Makro, dan Latihan Gym Lebih Cepat dengan AI</h1>
-            <p>
-                GymMate AI adalah layanan langganan asisten kebugaran berbasis Telegram Bot dan Mini App.
-                Cukup kirim foto makanan, scan barcode kemasan, atau catat progres latihan—semuanya tercatat otomatis.
-            </p>
-            <a class="btn btn-gold" href="https://t.me/GymmateV2_bot" target="_blank" rel="noopener">
-                Mulai di @GymmateV2_bot
+    <div class="nav-wrap">
+        <nav>
+            <a class="brand" href="#">
+                <span class="brand-dot"></span>
+                GymMate <span>AI</span>
             </a>
+            <div class="nav-links">
+                <a href="#fitur">Fitur</a>
+                <a href="#cara-kerja">Cara Kerja</a>
+                <a href="#harga">Harga</a>
+                <a href="#kebijakan">S&amp;K &amp; FAQ</a>
+            </div>
+            <a class="btn" href="https://t.me/GymmateV2_bot" target="_blank" rel="noopener">Buka Bot</a>
+        </nav>
+    </div>
+
+    <div class="container">
+        <section class="hero">
+            <div>
+                <div class="pill">
+                    <span class="pill-dot"></span>
+                    Telegram Bot &amp; Mini App • Aktif 24/7
+                </div>
+                <h1>
+                    Track Kalori, Makro, dan Progres Gym <span class="grad-text">Cukup dari Chat</span>
+                </h1>
+                <p class="hero-desc">
+                    GymMate AI mengubah Telegram lu jadi asisten nutrisi dan Personal Trainer pribadi.
+                    Kirim foto makanan, scan barcode kemasan, catat PR latihan, dan pantau grafik harian otomatis tanpa ribet.
+                </p>
+                <div class="hero-actions">
+                    <a class="btn btn-gold btn-lg" href="https://t.me/GymmateV2_bot" target="_blank" rel="noopener">
+                        Mulai di @GymmateV2_bot →
+                    </a>
+                    <a class="btn btn-ghost btn-lg" href="#harga">Lihat Paket VIP</a>
+                </div>
+                <div class="hero-stats">
+                    <div class="stat-box">
+                        <strong>AI Vision</strong>
+                        <span>Deteksi menu &amp; makro lengkap</span>
+                    </div>
+                    <div class="stat-box">
+                        <strong>WIB/WITA/WIT</strong>
+                        <span>Pengingat sesuai zona lokal</span>
+                    </div>
+                    <div class="stat-box">
+                        <strong>QRIS Instan</strong>
+                        <span>Aktivasi VIP otomatis</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Interactive Demo Preview -->
+            <div class="phone-card">
+                <div class="phone-top">
+                    <div class="bot-id">
+                        <div class="bot-avatar">G</div>
+                        <div class="bot-name">
+                            <strong>GymMate AI</strong>
+                            <small>● @GymmateV2_bot • online</small>
+                        </div>
+                    </div>
+                    <span style="font-size:12px;color:var(--muted);">Klik tab demo 👇</span>
+                </div>
+
+                <div class="demo-tabs">
+                    <button class="demo-tab active" data-demo="food">📸 Foto Makan</button>
+                    <button class="demo-tab" data-demo="pr">🏆 PR Tracker</button>
+                    <button class="demo-tab" data-demo="report">📊 Rapor AI</button>
+                </div>
+
+                <div class="chat-area" id="demoChat"></div>
+            </div>
         </section>
 
         <section id="fitur">
-            <h2>Fitur Utama</h2>
-            <div class="grid">
+            <div class="sec-head">
+                <h2>Semua Kebutuhan Fitness dalam Satu Bot</h2>
+                <p>Dirancang cepat dipakai di HP maupun laptop, langsung sinkron antara chat Telegram dan Mini App dashboard.</p>
+            </div>
+            <div class="grid-3">
                 <div class="card">
-                    <h3>Foto Makanan &amp; Estimasi Makro</h3>
-                    <p>Analisis komponen makanan dari foto dan hitung estimasi kalori, protein, karbohidrat, lemak, serta gula secara otomatis.</p>
+                    <div class="icon-box">📸</div>
+                    <h3>Foto Makanan &amp; Makro Lengkap</h3>
+                    <p>AI mengenali tiap komponen di piring (lauk, nasi, sambal, pendamping) lalu menghitung estimasi Kalori, Protein, Karbo, Lemak, dan Gula.</p>
                 </div>
                 <div class="card">
+                    <div class="icon-box">🛒</div>
                     <h3>Scan Barcode &amp; Meal Planner</h3>
-                    <p>Pindai barcode produk kemasan dan dapatkan rekomendasi menu harian sesuai sisa target kalori.</p>
+                    <p>Scan barcode produk kemasan langsung dari kamera dan dapatkan ide menu harian yang menyesuaikan sisa kalori dan target lu.</p>
                 </div>
                 <div class="card">
+                    <div class="icon-box">🏆</div>
                     <h3>Program Gym &amp; PR Tracker</h3>
-                    <p>Susun program latihan sesuai target (bulking, cutting, recomp) serta pantau rekor beban (PR) dan estimasi 1RM.</p>
+                    <p>Buat program bulking, cutting, atau recomp sesuai alat yang ada, plus catat beban/rep untuk deteksi otomatis New PR &amp; estimasi 1RM.</p>
                 </div>
                 <div class="card">
+                    <div class="icon-box">🤖</div>
                     <h3>Personal Trainer AI 24/7</h3>
-                    <p>Konsultasi latihan, nutrisi, dan analisis alat gym langsung dari chat Telegram maupun Mini App.</p>
+                    <p>Tanya jadwal latihan, koreksi porsi makan, atau kirim foto alat gym untuk tahu fungsi otot dan cara pakainya yang aman.</p>
                 </div>
                 <div class="card">
-                    <h3>Pengingat Otomatis WIB / WITA / WIT</h3>
-                    <p>Atur pengingat makan pagi, siang, dan malam sesuai zona waktu lokal pengguna untuk menjaga konsistensi streak.</p>
+                    <div class="icon-box">⏰</div>
+                    <h3>Pengingat Custom WIB / WITA / WIT</h3>
+                    <p>Atur jam pengingat pagi, siang, dan malam sesuai zona waktu lokal lu biar api streak harian tetap menyala.</p>
                 </div>
                 <div class="card">
+                    <div class="icon-box">📄</div>
                     <h3>Rapor Mingguan &amp; Export PDF</h3>
-                    <p>Terima evaluasi mingguan otomatis setiap hari Minggu dan unduh laporan riwayat dalam format PDF.</p>
+                    <p>Evaluasi mingguan otomatis setiap Minggu malam ditambah fitur export laporan PDF lengkap kapan saja dari Mini App.</p>
+                </div>
+            </div>
+        </section>
+
+        <section id="cara-kerja">
+            <div class="sec-head">
+                <h2>Mulai dalam 3 Langkah Cepat</h2>
+                <p>Tanpa install aplikasi tambahan—cukup pakai Telegram yang sudah ada di HP lu.</p>
+            </div>
+            <div class="steps">
+                <div class="card">
+                    <div class="step-num">1</div>
+                    <h3>Buka @GymmateV2_bot</h3>
+                    <p>Ketik <strong>/start</strong> lalu isi profil singkat (berat, tinggi, dan target fitness) untuk mulai Trial 1 Hari gratis.</p>
+                </div>
+                <div class="card">
+                    <div class="step-num">2</div>
+                    <h3>Catat Makan &amp; Latihan</h3>
+                    <p>Kirim foto makanan, ketik latihan, atau buka Mini App untuk memantau grafik kalori, air minum, dan tren berat badan.</p>
+                </div>
+                <div class="card">
+                    <div class="step-num">3</div>
+                    <h3>Upgrade VIP via QRIS</h3>
+                    <p>Pilih paket VIP 14 atau 30 Hari langsung di bot, scan QRIS dari e-wallet/m-banking apa saja, dan akses langsung aktif otomatis.</p>
                 </div>
             </div>
         </section>
 
         <section id="harga">
-            <h2>Daftar Harga Paket</h2>
-            <div class="grid">
+            <div class="sec-head">
+                <h2>Harga Transparan dalam Rupiah</h2>
+                <p>Bayar sekali sesuai durasi—tidak ada perpanjangan otomatis yang memotong saldo diam-diam.</p>
+            </div>
+
+            <!-- Interactive Referral Discount Simulator -->
+            <div class="ref-sim">
+                <div class="ref-sim-text">
+                    <strong>🎁 Simulasi Diskon Referral VIP 30 Hari</strong>
+                    <span>Ajak teman upgrade VIP, kumpulkan poin &amp; potong harga hingga Rp 15.000!</span>
+                </div>
+                <div class="ref-btns" id="refBtns">
+                    <button class="ref-btn active" data-disc="0">0 Teman</button>
+                    <button class="ref-btn" data-disc="5000">3 Teman (-5rb)</button>
+                    <button class="ref-btn" data-disc="10000">6 Teman (-10rb)</button>
+                    <button class="ref-btn" data-disc="15000">9+ Teman (-15rb)</button>
+                </div>
+            </div>
+
+            <div class="grid-3">
                 <div class="card price-card">
                     <div>
                         <h3>Trial 1 Hari</h3>
-                        <div class="price">Rp 0 <small>/ 1 hari</small></div>
-                        <ul>
-                            <li>• Akses penuh Bot &amp; Mini App selama 24 jam</li>
-                            <li>• Coba foto makanan, barcode, &amp; PT AI</li>
-                            <li>• Khusus pengguna baru (1x klaim)</li>
+                        <div class="price-row">
+                            <div class="price">Rp 0</div>
+                            <span class="price-sub">/ 24 jam</span>
+                        </div>
+                        <div class="discount-note">Khusus pengguna baru (1x klaim)</div>
+                        <ul class="feat-list">
+                            <li><span>✓</span> Akses penuh Bot Telegram &amp; Mini App</li>
+                            <li><span>✓</span> Coba Foto Makanan AI, Barcode, &amp; PT AI</li>
+                            <li><span>✓</span> Tidak perlu kartu kredit</li>
                         </ul>
                     </div>
-                    <a class="btn" href="https://t.me/GymmateV2_bot" target="_blank" rel="noopener">Coba Gratis</a>
+                    <a class="btn btn-ghost" href="https://t.me/GymmateV2_bot" target="_blank" rel="noopener">Coba Gratis</a>
                 </div>
 
                 <div class="card price-card">
                     <div>
                         <h3>VIP 14 Hari</h3>
-                        <div class="price">Rp 25.000 <small>/ 14 hari</small></div>
-                        <ul>
-                            <li>• Akses penuh semua fitur Bot &amp; Mini App</li>
-                            <li>• Foto makanan, PT AI, PR Tracker, &amp; PDF</li>
-                            <li>• Aktivasi otomatis setelah pembayaran QRIS</li>
+                        <div class="price-row">
+                            <div class="price">Rp 25.000</div>
+                            <span class="price-sub">/ 14 hari</span>
+                        </div>
+                        <div class="discount-note">Sekitar Rp 1.785 / hari</div>
+                        <ul class="feat-list">
+                            <li><span>✓</span> Semua fitur Bot &amp; Mini App tanpa batas</li>
+                            <li><span>✓</span> Foto Makanan, PR Tracker, &amp; Export PDF</li>
+                            <li><span>✓</span> Pembayaran QRIS &amp; aktivasi otomatis</li>
                         </ul>
                     </div>
                     <a class="btn" href="https://t.me/GymmateV2_bot" target="_blank" rel="noopener">Pilih VIP 14 Hari</a>
                 </div>
 
                 <div class="card price-card featured">
+                    <div class="tag-pop">Paling Hemat</div>
                     <div>
                         <h3>VIP 30 Hari</h3>
-                        <div class="price">Rp 49.000 <small>/ 30 hari</small></div>
-                        <ul>
-                            <li>• Semua fitur VIP selama 30 hari penuh</li>
-                            <li>• Sisa masa aktif otomatis diakumulasi</li>
-                            <li>• Mendukung potongan diskon referral resmi</li>
+                        <div class="price-row">
+                            <div class="price" id="vip30Price">Rp 49.000</div>
+                            <span class="price-strike" id="vip30Strike">Rp 49.000</span>
+                            <span class="price-sub">/ 30 hari</span>
+                        </div>
+                        <div class="discount-note" id="vip30Note">Bisa dipotong diskon referral hingga Rp 15.000</div>
+                        <ul class="feat-list">
+                            <li><span>✓</span> Semua fitur VIP penuh selama 30 hari</li>
+                            <li><span>✓</span> Sisa masa aktif otomatis diakumulasi</li>
+                            <li><span>✓</span> Rapor Mingguan AI + Custom Reminder</li>
                         </ul>
                     </div>
                     <a class="btn btn-gold" href="https://t.me/GymmateV2_bot" target="_blank" rel="noopener">Pilih VIP 30 Hari</a>
@@ -180,35 +711,122 @@
         </section>
 
         <section id="kebijakan">
-            <h2>Syarat, Ketentuan &amp; Bantuan</h2>
-            <div class="legal">
-                <div class="card">
-                    <h3>Aktivasi &amp; Pembayaran</h3>
-                    <p>
-                        Pembayaran paket VIP dilakukan melalui QRIS resmi di dalam bot Telegram @GymmateV2_bot.
-                        Masa aktif VIP langsung aktif otomatis setelah sistem menerima konfirmasi pembayaran berhasil.
-                    </p>
+            <div class="sec-head">
+                <h2>FAQ, Syarat &amp; Kebijakan Layanan</h2>
+                <p>Klik pertanyaan di bawah untuk melihat detail pembayaran, refund, dan dukungan pengguna.</p>
+            </div>
+
+            <div class="faq-list">
+                <div class="faq-item open">
+                    <button class="faq-q">Bagaimana cara pembayaran dan aktivasi paket VIP?<span class="arrow">+</span></button>
+                    <div class="faq-a"><div class="faq-a-inner">
+                        Pembayaran dilakukan langsung melalui QRIS resmi yang muncul di dalam bot Telegram <strong>@GymmateV2_bot</strong> (mendukung GoPay, OVO, DANA, ShopeePay, dan seluruh mobile banking). Setelah pembayaran terkonfirmasi oleh sistem, masa aktif VIP langsung aktif secara otomatis.
+                    </div></div>
                 </div>
-                <div class="card">
-                    <h3>Kebijakan Pengembalian Dana (Refund)</h3>
-                    <p>
-                        Karena GymMate AI adalah layanan digital dengan aktivasi instan, pembayaran yang sudah berhasil dan aktif tidak dapat dibatalkan.
-                        Jika terjadi kendala teknis (saldo terpotong namun paket belum aktif), pengguna dapat menghubungi support untuk verifikasi dan aktivasi manual atau pengembalian dana sesuai bukti transaksi.
-                    </p>
+                <div class="faq-item">
+                    <button class="faq-q">Bagaimana kebijakan pengembalian dana (Refund)?<span class="arrow">+</span></button>
+                    <div class="faq-a"><div class="faq-a-inner">
+                        Karena GymMate AI adalah layanan digital dengan aktivasi instan, pembayaran yang telah berhasil dan mengaktifkan masa aktif VIP tidak dapat dibatalkan. Namun, apabila terjadi kendala teknis (saldo terpotong tetapi paket belum aktif), pengguna dapat menghubungi dukungan melalui menu Bantuan di <strong>@GymmateV2_bot</strong> dengan melampirkan bukti transaksi untuk aktivasi manual atau pengembalian dana.
+                    </div></div>
                 </div>
-                <div class="card">
-                    <h3>Kontak Layanan Pengguna</h3>
-                    <p>
-                        Layanan resmi diakses melalui Telegram Bot <strong>@GymmateV2_bot</strong>.
-                        Untuk pertanyaan, bantuan pembayaran, atau kendala teknis, silakan hubungi menu Bantuan di dalam bot.
-                    </p>
+                <div class="faq-item">
+                    <button class="faq-q">Apakah masa aktif hangus jika saya perpanjang sebelum habis?<span class="arrow">+</span></button>
+                    <div class="faq-a"><div class="faq-a-inner">
+                        Tidak. Sisa hari VIP yang masih berjalan akan otomatis diakumulasi (ditambahkan) ke masa aktif baru yang lu beli.
+                    </div></div>
+                </div>
+                <div class="faq-item">
+                    <button class="faq-q">Bagaimana cara menghubungi layanan bantuan / support?<span class="arrow">+</span></button>
+                    <div class="faq-a"><div class="faq-a-inner">
+                        Layanan resmi GymMate AI diakses melalui Telegram Bot <strong>@GymmateV2_bot</strong>. Untuk pertanyaan, kendala transaksi, atau masukan fitur, silakan buka menu Bantuan langsung di dalam bot.
+                    </div></div>
                 </div>
             </div>
         </section>
-
-        <footer>
-            &copy; 2026 GymMate AI • Layanan Digital Telegram (<a href="https://t.me/GymmateV2_bot" target="_blank" rel="noopener">@GymmateV2_bot</a>)
-        </footer>
     </div>
+
+    <footer>
+        &copy; 2026 <strong>GymMate AI</strong> • Layanan Digital Asisten Fitness &amp; Nutrisi Telegram (<a href="https://t.me/GymmateV2_bot" target="_blank" rel="noopener">@GymmateV2_bot</a>)
+    </footer>
+
+    <script>
+        // 1. Interactive Demo Tabs
+        const demos = {
+            food: `
+                <div class="bubble user">📸 [Foto: Nasi Putih + Ayam Penyet + Tempe + Tahu + Sambal Ijo]</div>
+                <div class="bubble bot">
+                    <b>✅ Makanan Tercatat!</b><br>
+                    🍽️ Ayam Penyet Komplit + Nasi Putih<br>
+                    <small style="color:#94a3b8;">Terdeteksi: Nasi putih, ayam penyet, tempe goreng, tahu, sambal ijo, timun</small>
+                    <div class="macro-grid">
+                        <div class="macro-pill"><strong>680</strong><span>kcal</span></div>
+                        <div class="macro-pill"><strong>42g</strong><span>Protein</span></div>
+                        <div class="macro-pill"><strong>64g</strong><span>Karbo</span></div>
+                        <div class="macro-pill"><strong>26g</strong><span>Lemak</span></div>
+                    </div>
+                </div>
+            `,
+            pr: `
+                <div class="bubble user">/pr bench press 70kg 8 rep</div>
+                <div class="bubble bot">
+                    <b>🏆 NEW PERSONAL RECORD!</b><br>
+                    🏋️ Gerakan: <b>Bench Press</b><br>
+                    ⚡ Catatan: <b>70 kg × 8 rep</b> (Est. 1RM: <b>88.7 kg</b>)<br><br>
+                    <small style="color:#34d399;">💡 Tips Progressive Overload: Sesi berikutnya coba 70 kg × 9–10 rep atau naik +2.5 kg ke 72.5 kg × 6–8 rep.</small>
+                </div>
+            `,
+            report: `
+                <div class="bubble bot">
+                    <b>📊 RAPOR MINGGUAN GYMMATE (7 HARI)</b><br>
+                    📅 Hari Aktif: <b>6/7 hari</b> (🔥 Streak: <b>6</b>)<br>
+                    🍽️ Rata-rata: <b>2,150 kcal</b> • 🥩 Protein: <b>132g/hari</b><br>
+                    🏋️ Latihan: <b>4 sesi</b> (1,480 kcal terbakar)<br><br>
+                    <small style="color:#cbd5e1;">🤖 <i>"Mantap bro, minggu ini konsistensi catat makan dan proteinnya udah solid banget buat bulking. Minggu depan jaga minum air minimal 2.5L/hari biar recovery makin ngebut!"</i></small>
+                </div>
+            `
+        };
+
+        const demoChat = document.getElementById('demoChat');
+        function renderDemo(key) {
+            demoChat.innerHTML = demos[key] || demos.food;
+        }
+        document.querySelectorAll('.demo-tab').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('.demo-tab').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                renderDemo(btn.dataset.demo);
+            });
+        });
+        renderDemo('food');
+
+        // 2. Interactive Referral Discount Simulator
+        const vip30Price = document.getElementById('vip30Price');
+        const vip30Strike = document.getElementById('vip30Strike');
+        const vip30Note = document.getElementById('vip30Note');
+        document.querySelectorAll('.ref-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('.ref-btn').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                const disc = parseInt(btn.dataset.disc, 10) || 0;
+                const finalPrice = 49000 - disc;
+                vip30Price.textContent = 'Rp ' + finalPrice.toLocaleString('id-ID');
+                if (disc > 0) {
+                    vip30Strike.style.display = 'inline';
+                    vip30Note.textContent = 'Hemat Rp ' + disc.toLocaleString('id-ID') + ' pakai poin referral!';
+                } else {
+                    vip30Strike.style.display = 'none';
+                    vip30Note.textContent = 'Bisa dipotong diskon referral hingga Rp 15.000';
+                }
+            });
+        });
+
+        // 3. FAQ Accordion
+        document.querySelectorAll('.faq-q').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const item = btn.parentElement;
+                item.classList.toggle('open');
+            });
+        });
+    </script>
 </body>
 </html>
