@@ -4,6 +4,15 @@ from database.queries import cek_status_vip, update_last_active, get_wizard_stat
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from config import ADMIN_ID
 from database.db import get_db
+from services.settings import (
+    sync_user_identity,
+    is_user_tester,
+    is_maintenance_mode,
+    is_trial_enabled,
+    is_feature_enabled,
+    CALLBACK_FEATURE_MAP,
+    FEATURE_LABELS,
+)
 import logging
 
 logger = logging.getLogger(__name__)
@@ -12,6 +21,13 @@ class PremiumGateMiddleware(BaseMiddleware):
     async def __call__(self, handler, event, data):
         user_id = str(event.from_user.id).strip()
         admin_id = str(ADMIN_ID).strip()
+
+        # Auto-sync identitas Telegram agar Admin selalu lihat Nama & @username terbaru
+        await sync_user_identity(
+            user_id,
+            getattr(event.from_user, "username", None),
+            getattr(event.from_user, "full_name", None),
+        )
 
         # CCTV 1: Deteksi pesan masuk (masking isi pesan agar tidak dicatat plaintext di log)
         text_or_data = event.text if isinstance(event, Message) else event.data
@@ -22,6 +38,28 @@ class PremiumGateMiddleware(BaseMiddleware):
         if user_id == admin_id:
             await update_last_active(user_id)
             return await handler(event, data)
+
+        is_tester = await is_user_tester(user_id)
+
+        # 1B. MAINTENANCE MODE (Admin & Tester tetap bebas akses)
+        if not is_tester and await is_maintenance_mode():
+            # Tetap izinkan Hubungi Admin agar user bisa melapor
+            allow_during_maint = isinstance(event, CallbackQuery) and event.data in ("menu_help", "menu_support", "cancel_support")
+            if isinstance(event, Message) and await get_wizard_state(user_id, "support_message"):
+                allow_during_maint = True
+            if not allow_during_maint:
+                if isinstance(event, Message):
+                    builder = InlineKeyboardBuilder()
+                    builder.button(text="📩 Hubungi Admin", callback_data="menu_support")
+                    await event.answer(
+                        "🚧 <b>BOT SEDANG MAINTENANCE</b>\n\n"
+                        "GymMate lagi ditingkatkan bentar ya bro. Coba lagi beberapa saat lagi.",
+                        parse_mode="HTML",
+                        reply_markup=builder.as_markup(),
+                    )
+                elif isinstance(event, CallbackQuery):
+                    await event.answer("🚧 Bot sedang maintenance. Coba lagi sebentar ya bro.", show_alert=True)
+                return
 
         # 2. DEFINE EXEMPTIONS
         is_exempt = False
@@ -46,6 +84,18 @@ class PremiumGateMiddleware(BaseMiddleware):
             # Cek exact match atau prefix (check_status_*)
             if event.data in exempt_callbacks or any(event.data.startswith(p) for p in exempt_callbacks if p.endswith('_')):
                 is_exempt = True
+
+            # Kontrol Trial ON/OFF dari Admin Panel (Tester tetap bisa tes!)
+            if event.data == 'pkg_trial' and not is_tester and not await is_trial_enabled():
+                await event.answer("⏳ Trial gratis sedang ditutup sementara oleh Admin.", show_alert=True)
+                return
+
+            # Kontrol Toggle Fitur Utama dari Admin Panel (Tester tetap bisa tes!)
+            feat_key = CALLBACK_FEATURE_MAP.get(event.data)
+            if feat_key and not is_tester and not await is_feature_enabled(feat_key):
+                label = FEATURE_LABELS.get(feat_key, "Fitur ini")
+                await event.answer(f"🚧 {label} sedang dinonaktifkan sementara untuk perawatan.", show_alert=True)
+                return
 
         # 3. CEK BANNED (FAIL-CLOSED) - Jika DB error, block request dan log error
         try:

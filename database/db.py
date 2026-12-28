@@ -87,6 +87,35 @@ async def setup_db():
         # Target berat badan user (untuk auto kalkulasi kalori ke target BB)
         await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS target_weight REAL")
 
+        # Admin Control Panel: identitas Telegram & flag tester
+        await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS username VARCHAR(255)")
+        await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS full_name VARCHAR(255)")
+        await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_tester BOOLEAN DEFAULT FALSE")
+        await conn.execute("CREATE INDEX IF NOT EXISTS idx_users_tester ON users(is_tester) WHERE is_tester = TRUE")
+
+        # Admin Control Panel: pengaturan runtime (tanpa ubah kode/.env)
+        await conn.execute('''CREATE TABLE IF NOT EXISTS bot_settings (
+            key VARCHAR(100) PRIMARY KEY,
+            value TEXT NOT NULL,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )''')
+        default_settings = [
+            ("trial_enabled", "true"),
+            ("trial_days", "1"),
+            ("maintenance_mode", "false"),
+            ("feat_food_vision", "true"),
+            ("feat_pt_chat", "true"),
+            ("feat_meal_planner", "true"),
+            ("feat_scan_alat", "true"),
+            ("feat_pdf_export", "true"),
+            ("feat_gym_program", "true"),
+        ]
+        for k, v in default_settings:
+            await conn.execute(
+                "INSERT INTO bot_settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING",
+                k, v
+            )
+
         # Anti-Bandel: tabel klaim trial permanen (1x per IP/fingerprint)
         await conn.execute('''CREATE TABLE IF NOT EXISTS trial_claims (
             id SERIAL PRIMARY KEY,
