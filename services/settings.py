@@ -285,6 +285,26 @@ async def remove_trial_for_tester(user_id: str) -> bool:
         return False
 
 
+async def revoke_user_vip(user_id: str) -> bool:
+    """Cabut masa aktif VIP/Trial user tanpa melakukan ban (riwayat trial tetap aman)."""
+    try:
+        clean_uid = str(user_id).strip()
+        async with await get_db() as conn:
+            await conn.execute(
+                """
+                UPDATE users
+                SET premium_until = NULL,
+                    package_type = NULL
+                WHERE user_id = $1
+                """,
+                clean_uid,
+            )
+        return True
+    except Exception as e:
+        logger.error(f"[revoke_user_vip] error uid={user_id}: {e}")
+        return False
+
+
 async def grant_user_days(user_id: str, days: int, package_type: str = "vip30") -> datetime | None:
     """Tambah masa aktif user (akumulatif jika masih aktif)."""
     try:

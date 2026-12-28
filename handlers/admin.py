@@ -22,6 +22,7 @@ from services.settings import (
     reset_user_trial,
     add_trial_for_tester,
     remove_trial_for_tester,
+    revoke_user_vip,
     grant_user_days,
 )
 from bot_instance import bot
@@ -259,7 +260,7 @@ async def _render_tester_trial_menu(message: Message, offset: int = 0):
 
             short_name = str(u.get("full_name") or u.get("nama") or uid)[:16]
             builder.button(text=f"➕ Trial ({short_name})", callback_data=f"admin_tt_add_{uid}_{offset}")
-            builder.button(text=f"🗑️ Hapus Trial", callback_data=f"admin_tt_rem_{uid}_{offset}")
+            builder.button(text="🗑️ Hapus Trial", callback_data=f"admin_tt_rem_{uid}_{offset}")
             sizes.append(2)
 
     if sizes:
@@ -538,6 +539,10 @@ async def _render_user_detail(message: Message, target_uid: str):
     builder.button(text="➕30 Hari", callback_data=f"admin_grant_{target_uid}_30")
     sizes.append(3)
 
+    if is_active:
+        builder.button(text="⏬ Cabut VIP (Tanpa Ban)", callback_data=f"admin_revokevip_{target_uid}")
+        sizes.append(1)
+
     builder.button(text="↩️ Balas / Kirim Pesan", callback_data=f"reply_support_{target_uid}")
     if u.get("is_banned"):
         builder.button(text="✅ Unban User", callback_data=f"admin_unban_{target_uid}")
@@ -584,6 +589,50 @@ async def callback_admin_reset_trial(callback: CallbackQuery):
     target_uid = callback.data.replace("admin_resettrial_", "", 1).strip()
     ok = await reset_user_trial(target_uid)
     await callback.answer("✅ Trial user direset! User bisa klaim trial ulang." if ok else "❌ Gagal reset trial.", show_alert=True)
+    await _render_user_detail(callback.message, target_uid)
+
+
+@router.callback_query(F.data.startswith("admin_revokevip_"))
+async def callback_admin_revokevip(callback: CallbackQuery):
+    if not cek_admin(callback.from_user.id):
+        return await callback.answer("Anda bukan Admin!", show_alert=True)
+    target_uid = callback.data.replace("admin_revokevip_", "", 1).strip()
+    u = await get_user_detail_admin(target_uid)
+    ident = _format_user_identity(u) if u else f"<code>{html.escape(target_uid)}</code>"
+
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="✅ Ya, Cabut VIP", callback_data=f"admin_do_revokevip_{target_uid}")],
+        [InlineKeyboardButton(text="❌ Batal", callback_data=f"admin_user_{target_uid}")],
+    ])
+    await callback.message.edit_text(
+        f"⏬ Yakin mau mencabut VIP dari {ident} (<code>{html.escape(target_uid)}</code>)?\n\n"
+        "<i>User tidak di-ban — statusnya hanya kembali ke Non-VIP / Expired dan masih bisa perpanjang kapan saja.</i>",
+        parse_mode="HTML",
+        reply_markup=kb,
+    )
+
+
+@router.callback_query(F.data.startswith("admin_do_revokevip_"))
+async def callback_admin_do_revokevip(callback: CallbackQuery):
+    if not cek_admin(callback.from_user.id):
+        return await callback.answer("Anda bukan Admin!", show_alert=True)
+    target_uid = callback.data.replace("admin_do_revokevip_", "", 1).strip()
+
+    if await revoke_user_vip(target_uid):
+        try:
+            await bot.send_message(
+                int(target_uid),
+                "ℹ️ <b>Status VIP Dinonaktifkan</b>\n\n"
+                "Masa aktif VIP akun lu telah dicabut oleh Admin. "
+                "Kalau mau mengaktifkan kembali atau ada pertanyaan, ketik /start atau hubungi Admin lewat menu Bantuan.",
+                parse_mode="HTML",
+            )
+        except Exception:
+            pass
+        await callback.answer("⏬ VIP user berhasil dicabut (tanpa ban).", show_alert=True)
+    else:
+        await callback.answer("❌ Gagal mencabut VIP user.", show_alert=True)
+
     await _render_user_detail(callback.message, target_uid)
 
 
