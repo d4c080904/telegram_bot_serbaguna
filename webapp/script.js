@@ -510,8 +510,7 @@ async function initApp() {
 }
 
 if (!initData) {
-    document.getElementById('loading-screen').style.display = 'none';
-    alert("Buka lewat Telegram ya bro!");
+    window.location.replace('/info');
 } else {
     initApp();
     document.getElementById('loading-screen').style.display = 'none';

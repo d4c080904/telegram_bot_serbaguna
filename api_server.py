@@ -632,3 +632,8 @@ async def api_check_payment(request: Request):
 async def serve_mini_app():
     with open("webapp/index.html", "r", encoding="utf-8") as f:
         return HTMLResponse(content=f.read(), status_code=200)
+
+@app.get("/info", response_class=HTMLResponse)
+async def serve_landing_page():
+    with open("webapp/landing.html", "r", encoding="utf-8") as f:
+        return HTMLResponse(content=f.read(), status_code=200)

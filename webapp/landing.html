@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GymMate AI — Asisten Nutrisi & Personal Trainer Telegram</title>
+    <style>
+        :root {
+            --bg: #0b0f19;
+            --card: #111827;
+            --border: rgba(255, 255, 255, 0.08);
+            --text: #f8fafc;
+            --muted: #94a3b8;
+            --blue: #3b82f6;
+            --green: #10b981;
+            --gold: #f59e0b;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            line-height: 1.6;
+        }
+        .wrap { max-width: 960px; margin: 0 auto; padding: 24px 18px 64px; }
+        header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 12px 0 28px;
+            border-bottom: 1px solid var(--border);
+            margin-bottom: 36px;
+        }
+        .brand { font-weight: 800; font-size: 20px; letter-spacing: -0.3px; }
+        .brand span { color: var(--blue); }
+        .btn {
+            display: inline-block;
+            background: var(--blue);
+            color: #fff;
+            text-decoration: none;
+            font-weight: 600;
+            padding: 10px 18px;
+            border-radius: 10px;
+            font-size: 14px;
+        }
+        .btn-gold { background: var(--gold); color: #0b0f19; }
+        .hero { text-align: center; padding: 12px 0 40px; }
+        .badge {
+            display: inline-block;
+            background: rgba(59, 130, 246, 0.14);
+            color: #60a5fa;
+            border: 1px solid rgba(59, 130, 246, 0.3);
+            padding: 4px 12px;
+            border-radius: 999px;
+            font-size: 12px;
+            font-weight: 600;
+            margin-bottom: 14px;
+        }
+        h1 { font-size: clamp(28px, 5vw, 42px); line-height: 1.2; margin-bottom: 14px; }
+        .hero p { color: var(--muted); max-width: 640px; margin: 0 auto 24px; font-size: 16px; }
+        h2 { font-size: 22px; margin: 40px 0 16px; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; }
+        .card {
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            padding: 20px;
+        }
+        .card h3 { font-size: 16px; margin-bottom: 6px; }
+        .card p { color: var(--muted); font-size: 14px; }
+        .price-card { display: flex; flex-direction: column; justify-content: space-between; }
+        .price-card.featured { border-color: rgba(245, 158, 11, 0.5); background: rgba(245, 158, 11, 0.06); }
+        .price { font-size: 28px; font-weight: 800; margin: 10px 0; }
+        .price small { font-size: 13px; color: var(--muted); font-weight: 500; }
+        ul { list-style: none; margin: 12px 0 18px; }
+        ul li { font-size: 14px; color: #cbd5e1; margin-bottom: 6px; }
+        .legal { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin-top: 12px; }
+        footer {
+            margin-top: 48px;
+            padding-top: 24px;
+            border-top: 1px solid var(--border);
+            color: var(--muted);
+            font-size: 13px;
+            text-align: center;
+        }
+        footer a { color: #60a5fa; text-decoration: none; }
+    </style>
+</head>
+<body>
+    <div class="wrap">
+        <header>
+            <div class="brand">GymMate <span>AI</span></div>
+            <a class="btn" href="https://t.me/GymmateV2_bot" target="_blank" rel="noopener">Buka Bot Telegram</a>
+        </header>
+
+        <section class="hero">
+            <div class="badge">Layanan Digital • Telegram Bot &amp; Mini App</div>
+            <h1>Track Kalori, Makro, dan Latihan Gym Lebih Cepat dengan AI</h1>
+            <p>
+                GymMate AI adalah layanan langganan asisten kebugaran berbasis Telegram Bot dan Mini App.
+                Cukup kirim foto makanan, scan barcode kemasan, atau catat progres latihan—semuanya tercatat otomatis.
+            </p>
+            <a class="btn btn-gold" href="https://t.me/GymmateV2_bot" target="_blank" rel="noopener">
+                Mulai di @GymmateV2_bot
+            </a>
+        </section>
+
+        <section id="fitur">
+            <h2>Fitur Utama</h2>
+            <div class="grid">
+                <div class="card">
+                    <h3>Foto Makanan &amp; Estimasi Makro</h3>
+                    <p>Analisis komponen makanan dari foto dan hitung estimasi kalori, protein, karbohidrat, lemak, serta gula secara otomatis.</p>
+                </div>
+                <div class="card">
+                    <h3>Scan Barcode &amp; Meal Planner</h3>
+                    <p>Pindai barcode produk kemasan dan dapatkan rekomendasi menu harian sesuai sisa target kalori.</p>
+                </div>
+                <div class="card">
+                    <h3>Program Gym &amp; PR Tracker</h3>
+                    <p>Susun program latihan sesuai target (bulking, cutting, recomp) serta pantau rekor beban (PR) dan estimasi 1RM.</p>
+                </div>
+                <div class="card">
+                    <h3>Personal Trainer AI 24/7</h3>
+                    <p>Konsultasi latihan, nutrisi, dan analisis alat gym langsung dari chat Telegram maupun Mini App.</p>
+                </div>
+                <div class="card">
+                    <h3>Pengingat Otomatis WIB / WITA / WIT</h3>
+                    <p>Atur pengingat makan pagi, siang, dan malam sesuai zona waktu lokal pengguna untuk menjaga konsistensi streak.</p>
+                </div>
+                <div class="card">
+                    <h3>Rapor Mingguan &amp; Export PDF</h3>
+                    <p>Terima evaluasi mingguan otomatis setiap hari Minggu dan unduh laporan riwayat dalam format PDF.</p>
+                </div>
+            </div>
+        </section>
+
+        <section id="harga">
+            <h2>Daftar Harga Paket</h2>
+            <div class="grid">
+                <div class="card price-card">
+                    <div>
+                        <h3>Trial 1 Hari</h3>
+                        <div class="price">Rp 0 <small>/ 1 hari</small></div>
+                        <ul>
+                            <li>• Akses penuh Bot &amp; Mini App selama 24 jam</li>
+                            <li>• Coba foto makanan, barcode, &amp; PT AI</li>
+                            <li>• Khusus pengguna baru (1x klaim)</li>
+                        </ul>
+                    </div>
+                    <a class="btn" href="https://t.me/GymmateV2_bot" target="_blank" rel="noopener">Coba Gratis</a>
+                </div>
+
+                <div class="card price-card">
+                    <div>
+                        <h3>VIP 14 Hari</h3>
+                        <div class="price">Rp 25.000 <small>/ 14 hari</small></div>
+                        <ul>
+                            <li>• Akses penuh semua fitur Bot &amp; Mini App</li>
+                            <li>• Foto makanan, PT AI, PR Tracker, &amp; PDF</li>
+                            <li>• Aktivasi otomatis setelah pembayaran QRIS</li>
+                        </ul>
+                    </div>
+                    <a class="btn" href="https://t.me/GymmateV2_bot" target="_blank" rel="noopener">Pilih VIP 14 Hari</a>
+                </div>
+
+                <div class="card price-card featured">
+                    <div>
+                        <h3>VIP 30 Hari</h3>
+                        <div class="price">Rp 49.000 <small>/ 30 hari</small></div>
+                        <ul>
+                            <li>• Semua fitur VIP selama 30 hari penuh</li>
+                            <li>• Sisa masa aktif otomatis diakumulasi</li>
+                            <li>• Mendukung potongan diskon referral resmi</li>
+                        </ul>
+                    </div>
+                    <a class="btn btn-gold" href="https://t.me/GymmateV2_bot" target="_blank" rel="noopener">Pilih VIP 30 Hari</a>
+                </div>
+            </div>
+        </section>
+
+        <section id="kebijakan">
+            <h2>Syarat, Ketentuan &amp; Bantuan</h2>
+            <div class="legal">
+                <div class="card">
+                    <h3>Aktivasi &amp; Pembayaran</h3>
+                    <p>
+                        Pembayaran paket VIP dilakukan melalui QRIS resmi di dalam bot Telegram @GymmateV2_bot.
+                        Masa aktif VIP langsung aktif otomatis setelah sistem menerima konfirmasi pembayaran berhasil.
+                    </p>
+                </div>
+                <div class="card">
+                    <h3>Kebijakan Pengembalian Dana (Refund)</h3>
+                    <p>
+                        Karena GymMate AI adalah layanan digital dengan aktivasi instan, pembayaran yang sudah berhasil dan aktif tidak dapat dibatalkan.
+                        Jika terjadi kendala teknis (saldo terpotong namun paket belum aktif), pengguna dapat menghubungi support untuk verifikasi dan aktivasi manual atau pengembalian dana sesuai bukti transaksi.
+                    </p>
+                </div>
+                <div class="card">
+                    <h3>Kontak Layanan Pengguna</h3>
+                    <p>
+                        Layanan resmi diakses melalui Telegram Bot <strong>@GymmateV2_bot</strong>.
+                        Untuk pertanyaan, bantuan pembayaran, atau kendala teknis, silakan hubungi menu Bantuan di dalam bot.
+                    </p>
+                </div>
+            </div>
+        </section>
+
+        <footer>
+            &copy; 2026 GymMate AI • Layanan Digital Telegram (<a href="https://t.me/GymmateV2_bot" target="_blank" rel="noopener">@GymmateV2_bot</a>)
+        </footer>
+    </div>
+</body>
+</html>
